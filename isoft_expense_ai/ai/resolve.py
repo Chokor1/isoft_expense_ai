@@ -128,8 +128,8 @@ def find_supplier(doc):
             warnings.append("Supplier found by name: the NIF was read as %s but %s has NIF %s. "
                             "Check the NIF on the document." % (doc.supplier_nif, doc.supplier, tax_id))
         else:
-            warnings.append("Supplier found by name only (NIF %s not on the supplier)."
-                            % (doc.supplier_nif or "not read"))
+            warnings.append("Supplier found by name only (NIF %s is not on the supplier)." % doc.supplier_nif
+                            if doc.supplier_nif else "Supplier found by name (no NIF could be read on the document).")
         return warnings
     warnings.append("No supplier with NIF %s. Choose the supplier or create it first."
                     % (doc.supplier_nif or "(not read)"))
@@ -283,6 +283,28 @@ def check_amounts(doc, customer_nif):
     return warnings
 
 
+def auto_draft_blockers(doc, data):
+    """Reasons a draft must not be made without a person looking first."""
+    out = []
+    if not data.get("is_supplier_document"):
+        out.append("it does not look like a supplier invoice")
+    if data.get("multiple_documents"):
+        out.append("the file holds more than one document")
+    lines_net = sum(flt(l.net_amount) for l in doc.lines)
+    if doc.net_total and abs(lines_net - doc.net_total) > tolerance(doc.net_total):
+        out.append("the lines do not add up to the net total")
+    if not doc.invoice_no:
+        out.append("the invoice number could not be read, so duplicates cannot be checked")
+    if not doc.grand_total:
+        out.append("the total could not be read")
+    else:
+        expected = flt(doc.net_total) + flt(doc.iva_total)
+        if abs(expected - doc.grand_total) > tolerance(doc.grand_total) and \
+                abs(expected - flt(doc.withholding_on_invoice) - doc.grand_total) > tolerance(doc.grand_total):
+            out.append("net + IVA does not match the total")
+    return out
+
+
 # --- 5. accounts from rules and history --------------------------------------
 
 def load_rules(company):
@@ -419,6 +441,11 @@ def apply_withholding(doc, settings):
     if flt(doc.withholding_on_invoice) and abs(doc.withholding_total - flt(doc.withholding_on_invoice)) > tolerance(doc.withholding_on_invoice):
         warnings.append("Withholding works out at %s but the invoice shows %s."
                         % (fmt(doc.withholding_total), fmt(doc.withholding_on_invoice)))
+    elif doc.withholding_total and not flt(doc.withholding_on_invoice):
+        accounts = sorted({(l.account or "").split(" - ")[0] for l in flagged})
+        warnings.append("Withholding of %s (%s%%) applied because account %s is subject to withholding; "
+                        "the invoice does not show it. Untick the line's withholding if the supplier is exempt."
+                        % (fmt(doc.withholding_total), flt(settings.withholding_rate), ", ".join(accounts)))
     return warnings
 
 

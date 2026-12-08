@@ -146,6 +146,23 @@ def _purchase_invoice(doc, settings):
     return pi
 
 
+def _rate(doc, posting_date):
+    """1 for documents in the company currency, else the rate to convert them."""
+    company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
+    if not doc.currency or doc.currency == company_currency:
+        return 1.0, None
+    from erpnext.setup.utils import get_exchange_rate
+    rate = flt(get_exchange_rate(doc.currency, company_currency, posting_date))
+    if not rate:
+        frappe.throw(_("No exchange rate {0} to {1}. Add one in Currency Exchange.").format(doc.currency, company_currency))
+    last = frappe.db.get_value("Currency Exchange", {"from_currency": doc.currency, "to_currency": company_currency,
+                                                     "date": ("<=", posting_date)}, "date", order_by="date desc")
+    note = "%s %s converted at %s (rate of %s)" % (
+        doc.currency, frappe.format_value(flt(doc.grand_total), {"fieldtype": "Float", "precision": 2}),
+        rate, last or "today")
+    return rate, note
+
+
 def _journal_entry(doc, settings):
     je = frappe.new_doc("Journal Entry")
     je.company = doc.company
@@ -153,11 +170,17 @@ def _journal_entry(doc, settings):
     je.cheque_no = doc.invoice_no or doc.name
     je.cheque_date = doc.invoice_date or je.posting_date
     je.user_remark = _remark(doc)
+    rate, rate_note = _rate(doc, je.posting_date)
+    if rate_note:
+        je.user_remark += "\n" + rate_note
+        _note_on_document(doc, "The document is in %s: the Journal Entry is in company currency, %s. "
+                               "Check the rate." % (doc.currency, rate_note))
     total = 0.0
     # One debit row per account (lines on the same account are added up), as
     # the accountants book by hand; the row remark lists what it covers.
     rows = {}
     for line, amount in _line_amounts(doc):
+        amount = flt(amount * rate, 2)
         row = rows.get(line.account)
         if not row:
             row = rows[line.account] = je.append("accounts", {
@@ -167,12 +190,14 @@ def _journal_entry(doc, settings):
         row.user_remark = "; ".join(x for x in (row.user_remark, line.description) if x)[:500]
         total += amount
     if doc.is_valid_tax_invoice and flt(doc.iva_total):
-        je.append("accounts", {"account": settings.iva_account, "debit_in_account_currency": flt(doc.iva_total)})
-        total += flt(doc.iva_total)
+        iva = flt(flt(doc.iva_total) * rate, 2)
+        je.append("accounts", {"account": settings.iva_account, "debit_in_account_currency": iva})
+        total += iva
     if flt(doc.withholding_total):
+        withholding = flt(flt(doc.withholding_total) * rate, 2)
         je.append("accounts", {"account": settings.withholding_account,
-                               "credit_in_account_currency": flt(doc.withholding_total)})
-        total -= flt(doc.withholding_total)
+                               "credit_in_account_currency": withholding})
+        total -= withholding
     if doc.paid_with:
         je.voucher_type = "Cash Entry"
         account = frappe.db.get_value("Mode of Payment Account",
@@ -184,12 +209,22 @@ def _journal_entry(doc, settings):
         if not doc.supplier:
             frappe.throw(_("Choose the supplier, or set 'Paid with' for an expense paid on the spot."))
         from erpnext.accounts.party import get_party_account
-        je.append("accounts", {"account": get_party_account("Supplier", doc.supplier, doc.company),
+        payable = get_party_account("Supplier", doc.supplier, doc.company)
+        if not payable:
+            frappe.throw(_("Supplier {0} has no payable account for {1}. Set it on the supplier (Accounting) "
+                           "or set 'Paid with'.").format(doc.supplier, doc.company))
+        je.append("accounts", {"account": payable,
                                "party_type": "Supplier", "party": doc.supplier,
                                "credit_in_account_currency": flt(total, 2)})
     je.flags.expense_document = doc.name
     je.insert()
     return je
+
+
+def _note_on_document(doc, message):
+    warnings = doc.warnings or ""
+    if message not in warnings:
+        doc.db_set("warnings", (warnings + "\n" if warnings else "") + "• " + message, update_modified=False)
 
 
 def _attach_file(doc, target):

@@ -62,7 +62,12 @@ def process(name):
         doc.save(ignore_permissions=True)
         frappe.db.commit()
         if settings.auto_create_draft and doc.status in ("Ready", "Needs Review"):
-            auto_draft(name, settings)
+            blockers = resolve.auto_draft_blockers(doc, data)
+            if blockers:
+                _add_warning(name, "No draft was created automatically because %s. Check the document, "
+                             "then use Create draft." % "; ".join(blockers))
+            else:
+                auto_draft(name, settings)
     except AIError as e:
         _fail(name, str(e))
     except Exception:
@@ -89,7 +94,15 @@ def auto_draft(name, settings):
         frappe.db.commit()
     except Exception as e:
         frappe.db.rollback()
-        _add_warning(name, "Draft not created automatically: %s" % _plain(e))
+        if isinstance(e, frappe.PermissionError):
+            frappe.clear_messages()
+            reason = ("%s cannot create a %s. Give them the Accounts User role, or let an accountant "
+                      "use Create draft." % (frappe.session.user, settings.target_document))
+        else:
+            reason = _plain(e)
+        _add_warning(name, "Draft not created automatically: %s" % reason)
+        frappe.db.set_value("Expense Document", name, "status", "Needs Review", update_modified=False)
+        frappe.db.commit()
         return
     if not (settings.auto_submit and was_ready):
         return
@@ -108,9 +121,20 @@ def auto_draft(name, settings):
 
 
 def _plain(e):
+    """The message a person would have seen: the last msgprint if there is one
+    (a missing mandatory field explains itself there), else the exception."""
+    import json as _json
+    text = ""
+    for raw in reversed(getattr(frappe.local, "message_log", None) or []):
+        try:
+            text = _json.loads(raw).get("message") if isinstance(raw, str) else raw.get("message")
+        except Exception:
+            text = raw
+        if text:
+            break
     frappe.clear_messages()
-    text = frappe.utils.strip_html(str(e) or e.__class__.__name__).strip()
-    return text[:300]
+    text = frappe.utils.strip_html(text or str(e) or e.__class__.__name__).strip()
+    return text.replace("Error: ", "")[:300]
 
 
 def _add_warning(name, message):

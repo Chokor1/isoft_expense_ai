@@ -19,6 +19,10 @@ Drafts are created automatically after reading; automatic submit is an option, o
 5. With **Create the draft automatically** on (default), the draft is made as soon as every line has an
    account; if it cannot be made (no supplier found, say) the reason is added to the warnings and the
    accountant finishes it from the Expense Document (PDF on the left, fields on the right) with **Create draft**.
+   No draft is made automatically when the file is not a supplier invoice (proforma, quote), holds
+   several invoices, the totals do not add up, or the invoice number cannot be read (duplicates could
+   not be checked); the reason is written in the warnings. Documents in a foreign currency are booked
+   in company currency at the Currency Exchange rate, with the rate in the remark.
    With **Submit automatically** on, documents with status Ready (no warning, supplier found by NIF,
    all accounts high confidence) up to the set total are submitted straight away.
    "Remember for this supplier" on a line saves a rule. For a supplier whose lines go to several
