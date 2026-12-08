@@ -61,6 +61,8 @@ def process(name):
         doc.flags.from_processing = True
         doc.save(ignore_permissions=True)
         frappe.db.commit()
+        if settings.auto_create_draft and doc.status in ("Ready", "Needs Review"):
+            auto_draft(name, settings)
     except AIError as e:
         _fail(name, str(e))
     except Exception:
@@ -69,6 +71,53 @@ def process(name):
         _fail(name, "Unexpected error while reading the document (Error Log %s)." % getattr(log, "name", ""))
     finally:
         _notify(name)
+
+
+def auto_draft(name, settings):
+    """Create the draft straight after reading; submit it too when allowed.
+
+    A draft that cannot be built (no supplier, a line without an account) is
+    not an error: the reason is added to the warnings and the person finishes
+    it from the Expense Document as before.
+    """
+    from isoft_expense_ai.ai import draft
+
+    doc = frappe.get_doc("Expense Document", name)
+    was_ready = doc.status == "Ready"
+    try:
+        target = draft.create_draft(doc)
+        frappe.db.commit()
+    except Exception as e:
+        frappe.db.rollback()
+        _add_warning(name, "Draft not created automatically: %s" % _plain(e))
+        return
+    if not (settings.auto_submit and was_ready):
+        return
+    limit = settings.auto_submit_limit
+    if limit and abs(target.get("grand_total") or target.get("total_debit") or 0) > limit:
+        _add_warning(name, "Left as a draft: the total is above the automatic submit limit.")
+        return
+    try:
+        target.reload()
+        target.flags.expense_ai_auto_submit = True
+        target.submit()
+        frappe.db.commit()
+    except Exception as e:
+        frappe.db.rollback()
+        _add_warning(name, "Draft not submitted automatically: %s" % _plain(e))
+
+
+def _plain(e):
+    frappe.clear_messages()
+    text = frappe.utils.strip_html(str(e) or e.__class__.__name__).strip()
+    return text[:300]
+
+
+def _add_warning(name, message):
+    current = frappe.db.get_value("Expense Document", name, "warnings") or ""
+    frappe.db.set_value("Expense Document", name, "warnings",
+                        (current + "\n" if current else "") + "• " + message, update_modified=False)
+    frappe.db.commit()
 
 
 def _set_status(doc, status):

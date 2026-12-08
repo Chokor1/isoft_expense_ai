@@ -54,14 +54,15 @@
    "fieldname": "provider",
    "fieldtype": "Select",
    "label": "Provider",
-   "options": "anthropic",
-   "default": "anthropic"
+   "options": "OpenAI\nAnthropic",
+   "default": "OpenAI"
   },
   {
    "fieldname": "model",
    "fieldtype": "Data",
-   "label": "Model",
-   "default": "claude-opus-5-5"
+   "label": "Claude model",
+   "default": "claude-opus-5-5",
+   "depends_on": "eval:doc.provider=='Anthropic'"
   },
   {
    "fieldname": "effort",
@@ -69,7 +70,22 @@
    "label": "Effort",
    "options": "low\nmedium\nhigh",
    "default": "medium",
-   "description": "How hard the model thinks. Medium is enough for reading invoices."
+   "description": "How much the model thinks before answering. low is cheapest; raise it if accounts come back wrong."
+  },
+  {
+   "fieldname": "openai_model",
+   "fieldtype": "Data",
+   "label": "OpenAI model",
+   "default": "gpt-5.6-luna",
+   "depends_on": "eval:doc.provider=='OpenAI'",
+   "description": "gpt-5.6-luna is the cheapest (about $0.005 per invoice). gpt-5.6-terra is stronger and about 10x the price."
+  },
+  {
+   "fieldname": "openai_api_key",
+   "fieldtype": "Password",
+   "label": "OpenAI API key",
+   "length": 300,
+   "depends_on": "eval:doc.provider=='OpenAI'"
   },
   {
    "fieldname": "cb_ai",
@@ -85,7 +101,7 @@
    "fieldname": "ai_help",
    "fieldtype": "HTML",
    "label": "Key",
-   "options": "<p class='text-muted small'>The API key is read from <code>anthropic_api_key</code> in this site's site_config.json. It is never stored in a form.</p>"
+   "options": "<p class='text-muted small'>OpenAI: paste the key in <b>OpenAI API key</b> (stored encrypted). Claude: the key is read from <code>anthropic_api_key</code> in this site's site_config.json. Invoices are sent to the provider only to be read; OpenAI is asked not to store them.</p>"
   },
   {
    "fieldname": "sb_doc",
@@ -96,8 +112,8 @@
    "fieldname": "target_document",
    "fieldtype": "Select",
    "label": "Create",
-   "options": "Purchase Invoice\nJournal Entry",
-   "default": "Purchase Invoice",
+   "options": "Journal Entry\nPurchase Invoice",
+   "default": "Journal Entry",
    "description": "Purchase Invoice gives a supplier ledger, a duplicate check on the invoice number and the IVA / SAF-T purchase side."
   },
   {
@@ -136,6 +152,36 @@
    "fieldtype": "Percent",
    "label": "Withholding rate",
    "default": "6.5"
+  },
+  {
+   "fieldname": "sb_auto",
+   "fieldtype": "Section Break",
+   "label": "Automation"
+  },
+  {
+   "fieldname": "auto_create_draft",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "Create the draft automatically after reading",
+   "description": "The draft is created as soon as every line has an account. Warnings stay on the Expense Document for the reviewer."
+  },
+  {
+   "fieldname": "cb_auto",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "auto_submit",
+   "fieldtype": "Check",
+   "default": "0",
+   "label": "Submit automatically when everything checks out",
+   "description": "Only documents with status Ready: supplier found by NIF, totals add up, no duplicate, no warning, every account chosen with high confidence."
+  },
+  {
+   "fieldname": "auto_submit_limit",
+   "fieldtype": "Currency",
+   "label": "Submit automatically only up to (total)",
+   "depends_on": "auto_submit",
+   "description": "0 = no limit. Larger invoices stay as drafts."
   },
   {
    "fieldname": "sb_choice",
@@ -179,7 +225,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-08 13:00:00.000000",
+ "modified": "2026-12-08 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Isoft Expense AI",
  "name": "Expense AI Settings",

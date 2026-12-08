@@ -121,18 +121,59 @@ def find_supplier(doc):
                 warnings.append("%s suppliers share NIF %s; %s was chosen."
                                 % (len(rows), doc.supplier_nif, doc.supplier))
             return warnings
-    if doc.supplier_name_read:
-        rows = frappe.db.sql(
-            "select name from tabSupplier where disabled = 0 and lower(supplier_name) = lower(%s)",
-            doc.supplier_name_read)
-        if len(rows) == 1:
-            doc.supplier = rows[0][0]
+    match = _supplier_by_name(doc.supplier_name_read, doc.supplier_nif)
+    if match:
+        doc.supplier, tax_id = match
+        if doc.supplier_nif and tax_id:
+            warnings.append("Supplier found by name: the NIF was read as %s but %s has NIF %s. "
+                            "Check the NIF on the document." % (doc.supplier_nif, doc.supplier, tax_id))
+        else:
             warnings.append("Supplier found by name only (NIF %s not on the supplier)."
                             % (doc.supplier_nif or "not read"))
-            return warnings
+        return warnings
     warnings.append("No supplier with NIF %s. Choose the supplier or create it first."
                     % (doc.supplier_nif or "(not read)"))
     return warnings
+
+
+LEGAL_WORDS = {"lda", "limitada", "sa", "su", "ltd", "ltda", "sarl", "unipessoal", "e", "&"}
+
+
+def norm_name(value):
+    """Supplier name without accents, punctuation and legal form: "UNITEL, S.A." -> "unitel"."""
+    text = re.sub(r"[^a-z0-9 ]", " ", norm_text(value).replace(".", ""))
+    return " ".join(w for w in text.split() if w not in LEGAL_WORDS)
+
+
+def _nif_distance(a, b):
+    if not a or not b or len(a) != len(b):
+        return 99
+    return sum(1 for x, y in zip(a, b) if x != y)
+
+
+def _supplier_by_name(name_read, nif_read):
+    """(supplier, tax_id) when exactly one supplier has the same name once the
+    legal form and punctuation are ignored. A photo can blur a NIF digit, so a
+    near-identical NIF (at most 3 characters off) also counts for the same name."""
+    key = norm_name(name_read)
+    if not key:
+        return None
+    rows = frappe.db.sql(
+        "select name, supplier_name, ifnull(tax_id, '') from tabSupplier where disabled = 0", as_list=True)
+    same = [(n, t) for n, sn, t in rows if norm_name(sn) == key or norm_name(n) == key]
+    if len(same) > 1 and nif_read:
+        near = [(n, t) for n, t in same if _nif_distance(norm_nif(t), nif_read) <= 3]
+        same = near or same
+    if len(same) == 1:
+        return same[0]
+    if not same and nif_read:
+        # Different name spelling but almost the same NIF and a shared first word.
+        first = key.split()[0]
+        near = [(n, t) for n, sn, t in rows if _nif_distance(norm_nif(t), nif_read) <= 2
+                and first in norm_name(sn).split()]
+        if len(near) == 1:
+            return near[0]
+    return None
 
 
 # --- 3. duplicates -------------------------------------------------------------
@@ -171,15 +212,23 @@ def find_duplicates(doc):
         # Expenses were booked as Journal Entries with the invoice number in the
         # reference field, often without the supplier: a match there is a warning.
         if len(ref) >= 5:
-            je = frappe.db.sql(
-                """select name from `tabJournal Entry`
-                   where company = %s and docstatus < 2
-                     and replace(upper(cheque_no), ' ', '') like %s
-                   limit 3""",
-                (doc.company, "%" + ref.replace("%", "") + "%"))
+            candidates = frappe.db.sql(
+                """select je.name, replace(upper(je.cheque_no), ' ', '') ref,
+                          (select group_concat(distinct a.party separator '\n') from `tabJournal Entry Account` a
+                            where a.parent = je.name and a.party_type = 'Supplier') parties
+                   from `tabJournal Entry` je
+                   where je.company = %s and je.docstatus < 2
+                     and replace(upper(je.cheque_no), ' ', '') like %s
+                   limit 20""",
+                (doc.company, "%" + ref.replace("%", "") + "%"), as_dict=True)
+            # The whole number must match ("FT2026/14" is not "FT2026/148"), and a
+            # Journal Entry booked to another supplier is that supplier's invoice.
+            pattern = re.compile(r"(^|[^0-9A-Z])" + re.escape(ref) + r"($|[^0-9A-Z])")
+            je = [c.name for c in candidates if pattern.search(c.ref or "") and c.name != doc.get("reference_name")
+                  and not (doc.supplier and c.parties and doc.supplier not in c.parties.split("\n"))][:3]
             if je:
                 warnings.append("Possible duplicate: Journal Entry %s has this invoice number in its reference."
-                                % ", ".join(r[0] for r in je))
+                                % ", ".join(je))
     return duplicate, warnings
 
 

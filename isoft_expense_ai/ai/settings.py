@@ -10,11 +10,12 @@ import frappe
 DEFAULTS = {
     "enabled": 1,
     "company": None,
-    "provider": "anthropic",
+    "provider": "OpenAI",
     "model": "claude-opus-5-5",
+    "openai_model": "gpt-5.6-luna",
     "effort": "medium",
     "max_file_mb": 20,
-    "target_document": "Purchase Invoice",
+    "target_document": "Journal Entry",
     "posting_date_from": "Invoice date",
     "default_cost_center": None,
     "iva_account": None,
@@ -23,10 +24,13 @@ DEFAULTS = {
     "history_min_entries": 3,
     "history_min_share": 80,
     "history_months": 18,
+    "auto_create_draft": 1,
+    "auto_submit": 0,
+    "auto_submit_limit": 0,
 }
 
-INT_FIELDS = {"enabled", "max_file_mb", "history_min_entries", "history_months"}
-FLOAT_FIELDS = {"withholding_rate", "history_min_share"}
+INT_FIELDS = {"enabled", "max_file_mb", "history_min_entries", "history_months", "auto_create_draft", "auto_submit"}
+FLOAT_FIELDS = {"withholding_rate", "history_min_share", "auto_submit_limit"}
 
 
 def get_settings():
@@ -43,6 +47,7 @@ def get_settings():
         elif key in FLOAT_FIELDS:
             value = float(value or 0)
         out[key] = value
+    out["provider"] = "anthropic" if str(out["provider"]).lower() == "anthropic" else "openai"
     out["accounts"] = allowed_accounts()
     return frappe._dict(out)
 
@@ -62,11 +67,19 @@ def allowed_accounts():
     )
 
 
-def get_api_key(provider="anthropic"):
-    key = frappe.conf.get("%s_api_key" % provider)
+def get_api_key(provider="openai"):
+    """OpenAI: the encrypted field in Expense AI Settings, else site_config.
+    Claude: site_config only (anthropic_api_key)."""
+    key = None
+    if provider == "openai":
+        from frappe.utils.password import get_decrypted_password
+        key = get_decrypted_password("Expense AI Settings", "Expense AI Settings", "openai_api_key",
+                                     raise_exception=False)
+    key = key or frappe.conf.get("%s_api_key" % provider)
     if not key:
+        if provider == "openai":
+            frappe.throw("No OpenAI API key. Paste it in Expense AI Settings > OpenAI API key.")
         frappe.throw(
-            "No API key for %s. Add \"%s_api_key\" to this site's site_config.json "
-            "(bench --site <site> set-config %s_api_key <key>) and run bench restart."
-            % (provider, provider, provider))
+            "No API key for Claude. Add \"anthropic_api_key\" to this site's site_config.json "
+            "(bench --site <site> set-config anthropic_api_key <key>) and run bench restart.")
     return key

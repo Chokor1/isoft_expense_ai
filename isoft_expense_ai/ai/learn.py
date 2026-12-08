@@ -17,21 +17,32 @@ def _source(doc):
     return frappe.get_doc("Expense Document", name) if name else None
 
 
-def _final_accounts(doc):
+def _final_amounts(doc):
+    """Amount booked per expense account on the submitted document."""
+    out = Counter()
     if doc.doctype == "Purchase Invoice":
-        return [i.expense_account for i in doc.items]
-    return [a.account for a in doc.accounts
-            if a.debit_in_account_currency and frappe.get_cached_value("Account", a.account, "root_type") == "Expense"]
+        for i in doc.items:
+            out[i.expense_account] += abs(i.base_net_amount or i.net_amount or 0)
+        return out
+    for a in doc.accounts:
+        if a.debit_in_account_currency and frappe.get_cached_value("Account", a.account, "root_type") == "Expense":
+            out[a.account] += a.debit_in_account_currency
+    return out
 
 
 def on_submit(doc, method=None):
+    """lines_kept = lines whose suggested account still carries (at least) the line's amount."""
     ed = _source(doc)
     if not ed:
         return
-    final = Counter(_final_accounts(doc))
-    suggested = Counter(l.suggested_account for l in ed.lines if l.suggested_account)
-    kept = sum((final & suggested).values())
-    ed.db_set({"status": "Submitted", "lines_total": sum(final.values()), "lines_kept": kept})
+    left = _final_amounts(doc)
+    kept = 0
+    for line in ed.lines:
+        need = abs(line.net_amount or 0) * 0.99
+        if line.suggested_account and left[line.suggested_account] >= need:
+            left[line.suggested_account] -= need
+            kept += 1
+    ed.db_set({"status": "Submitted", "lines_total": len(ed.lines), "lines_kept": kept})
 
 
 def on_cancel(doc, method=None):

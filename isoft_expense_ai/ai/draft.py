@@ -84,7 +84,8 @@ def _unit_uom():
 
 
 def _remark(doc):
-    return ", ".join(x for x in (doc.supplier_name_read or doc.supplier, doc.invoice_no) if x)
+    text = ", ".join(x for x in (doc.supplier_name_read or doc.supplier, doc.invoice_no) if x)
+    return "%s (%s)" % (text, doc.name) if text else doc.name
 
 
 def _purchase_invoice(doc, settings):
@@ -153,9 +154,17 @@ def _journal_entry(doc, settings):
     je.cheque_date = doc.invoice_date or je.posting_date
     je.user_remark = _remark(doc)
     total = 0.0
+    # One debit row per account (lines on the same account are added up), as
+    # the accountants book by hand; the row remark lists what it covers.
+    rows = {}
     for line, amount in _line_amounts(doc):
-        je.append("accounts", {"account": line.account, "debit_in_account_currency": amount,
-                               "cost_center": doc.cost_center, "user_remark": line.description})
+        row = rows.get(line.account)
+        if not row:
+            row = rows[line.account] = je.append("accounts", {
+                "account": line.account, "debit_in_account_currency": 0.0,
+                "cost_center": doc.cost_center, "user_remark": ""})
+        row.debit_in_account_currency = flt(row.debit_in_account_currency + amount, 2)
+        row.user_remark = "; ".join(x for x in (row.user_remark, line.description) if x)[:500]
         total += amount
     if doc.is_valid_tax_invoice and flt(doc.iva_total):
         je.append("accounts", {"account": settings.iva_account, "debit_in_account_currency": flt(doc.iva_total)})
