@@ -1,0 +1,217 @@
+{
+ "actions": [],
+ "creation": "2026-12-08 13:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "company",
+  "sb_ai",
+  "provider",
+  "model",
+  "effort",
+  "cb_ai",
+  "max_file_mb",
+  "ai_help",
+  "sb_doc",
+  "target_document",
+  "posting_date_from",
+  "default_cost_center",
+  "cb_doc",
+  "iva_account",
+  "withholding_account",
+  "withholding_rate",
+  "sb_choice",
+  "history_min_entries",
+  "history_min_share",
+  "cb_choice",
+  "history_months",
+  "sb_accounts",
+  "accounts"
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "description": "Off stops new invoices from being read. Existing drafts are not touched."
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "description": "Default company for new uploads."
+  },
+  {
+   "fieldname": "sb_ai",
+   "fieldtype": "Section Break",
+   "label": "AI model"
+  },
+  {
+   "fieldname": "provider",
+   "fieldtype": "Select",
+   "label": "Provider",
+   "options": "anthropic",
+   "default": "anthropic"
+  },
+  {
+   "fieldname": "model",
+   "fieldtype": "Data",
+   "label": "Model",
+   "default": "claude-opus-5-5"
+  },
+  {
+   "fieldname": "effort",
+   "fieldtype": "Select",
+   "label": "Effort",
+   "options": "low\nmedium\nhigh",
+   "default": "medium",
+   "description": "How hard the model thinks. Medium is enough for reading invoices."
+  },
+  {
+   "fieldname": "cb_ai",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "max_file_mb",
+   "fieldtype": "Int",
+   "label": "Largest file (MB)",
+   "default": "20"
+  },
+  {
+   "fieldname": "ai_help",
+   "fieldtype": "HTML",
+   "label": "Key",
+   "options": "<p class='text-muted small'>The API key is read from <code>anthropic_api_key</code> in this site's site_config.json. It is never stored in a form.</p>"
+  },
+  {
+   "fieldname": "sb_doc",
+   "fieldtype": "Section Break",
+   "label": "Draft document"
+  },
+  {
+   "fieldname": "target_document",
+   "fieldtype": "Select",
+   "label": "Create",
+   "options": "Purchase Invoice\nJournal Entry",
+   "default": "Purchase Invoice",
+   "description": "Purchase Invoice gives a supplier ledger, a duplicate check on the invoice number and the IVA / SAF-T purchase side."
+  },
+  {
+   "fieldname": "posting_date_from",
+   "fieldtype": "Select",
+   "label": "Posting date",
+   "options": "Invoice date\nUpload date",
+   "default": "Invoice date"
+  },
+  {
+   "fieldname": "default_cost_center",
+   "fieldtype": "Link",
+   "label": "Default cost center",
+   "options": "Cost Center"
+  },
+  {
+   "fieldname": "cb_doc",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "iva_account",
+   "fieldtype": "Link",
+   "label": "Deductible IVA account",
+   "options": "Account",
+   "description": "e.g. 345231 IVA Dedutível - Outros Bens e Serv. MN"
+  },
+  {
+   "fieldname": "withholding_account",
+   "fieldtype": "Link",
+   "label": "Supplier withholding account",
+   "options": "Account",
+   "description": "e.g. 3433 Retenção a Fornecedores"
+  },
+  {
+   "fieldname": "withholding_rate",
+   "fieldtype": "Percent",
+   "label": "Withholding rate",
+   "default": "6.5"
+  },
+  {
+   "fieldname": "sb_choice",
+   "fieldtype": "Section Break",
+   "label": "How the account is chosen",
+   "description": "1) Expense Account Rules, 2) the supplier's own history, 3) the AI, only for lines the first two could not place."
+  },
+  {
+   "fieldname": "history_min_entries",
+   "fieldtype": "Int",
+   "label": "History: minimum past entries",
+   "default": "3"
+  },
+  {
+   "fieldname": "history_min_share",
+   "fieldtype": "Percent",
+   "label": "History: share on the usual account",
+   "default": "80"
+  },
+  {
+   "fieldname": "cb_choice",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "history_months",
+   "fieldtype": "Int",
+   "label": "History: months to look back",
+   "default": "18"
+  },
+  {
+   "fieldname": "sb_accounts",
+   "fieldtype": "Section Break",
+   "label": "Allowed expense accounts",
+   "description": "The AI may only choose from this list. 'Use for' is read by the AI: say in a few words what belongs there."
+  },
+  {
+   "fieldname": "accounts",
+   "fieldtype": "Table",
+   "label": "Accounts",
+   "options": "Expense AI Account"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-08 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Isoft Expense AI",
+ "name": "Expense AI Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "email": 1,
+   "share": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "write": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "email": 1,
+   "share": 1,
+   "create": 1,
+   "delete": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 1,
+ "issingle": 1
+}

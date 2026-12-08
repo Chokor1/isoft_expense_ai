@@ -1,0 +1,120 @@
+{
+ "actions": [],
+ "creation": "2026-12-08 13:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "description",
+  "qty",
+  "net_amount",
+  "iva_rate",
+  "iva_amount",
+  "account",
+  "withholding",
+  "remember",
+  "cb_ai",
+  "suggested_account",
+  "account_source",
+  "confidence",
+  "reason"
+ ],
+ "fields": [
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description",
+   "in_list_view": 1,
+   "columns": 3
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Float",
+   "label": "Qty"
+  },
+  {
+   "fieldname": "net_amount",
+   "fieldtype": "Currency",
+   "label": "Net amount",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "iva_rate",
+   "fieldtype": "Percent",
+   "label": "IVA %",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "iva_amount",
+   "fieldtype": "Currency",
+   "label": "IVA amount"
+  },
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Account",
+   "options": "Account",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "withholding",
+   "fieldtype": "Check",
+   "label": "Withholding",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "remember",
+   "fieldtype": "Check",
+   "label": "Remember for this supplier",
+   "in_list_view": 1,
+   "columns": 1,
+   "description": "When the draft is created, save this supplier and account as an Expense Account Rule."
+  },
+  {
+   "fieldname": "cb_ai",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "suggested_account",
+   "fieldtype": "Link",
+   "label": "Suggested account",
+   "options": "Account",
+   "read_only": 1
+  },
+  {
+   "fieldname": "account_source",
+   "fieldtype": "Select",
+   "label": "Suggested by",
+   "options": "\nRule\nHistory\nAI\nManual",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confidence",
+   "fieldtype": "Select",
+   "label": "Confidence",
+   "options": "\nhigh\nmedium\nlow",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-08 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Isoft Expense AI",
+ "name": "Expense Document Line",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 0,
+ "istable": 1
+}

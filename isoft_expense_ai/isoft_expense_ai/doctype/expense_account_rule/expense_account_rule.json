@@ -1,0 +1,138 @@
+{
+ "actions": [],
+ "creation": "2026-12-08 13:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "company",
+  "supplier",
+  "keyword",
+  "cb1",
+  "account",
+  "subject_to_withholding",
+  "priority",
+  "times_used",
+  "source_document"
+ ],
+ "fields": [
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Leave empty for a rule that applies to every supplier (then a keyword is required)."
+  },
+  {
+   "fieldname": "keyword",
+   "fieldtype": "Data",
+   "label": "Keyword in the line",
+   "in_list_view": 1,
+   "description": "Optional. Matches when the invoice line contains this text (case and accents ignored)."
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "account",
+   "fieldtype": "Link",
+   "label": "Account",
+   "options": "Account",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "subject_to_withholding",
+   "fieldtype": "Check",
+   "label": "Apply supplier withholding"
+  },
+  {
+   "fieldname": "priority",
+   "fieldtype": "Int",
+   "label": "Priority",
+   "default": "0",
+   "description": "Higher wins when two rules match."
+  },
+  {
+   "fieldname": "times_used",
+   "fieldtype": "Int",
+   "label": "Times used",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "source_document",
+   "fieldtype": "Link",
+   "label": "Created from",
+   "options": "Expense Document",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-08 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Isoft Expense AI",
+ "name": "Expense Account Rule",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "email": 1,
+   "share": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "write": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "email": 1,
+   "share": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Expense AI User",
+   "read": 1,
+   "write": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "email": 1,
+   "share": 1,
+   "create": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 1,
+ "autoname": "hash",
+ "title_field": "account",
+ "search_fields": "supplier,keyword,account"
+}

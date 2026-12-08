@@ -1,0 +1,370 @@
+{
+ "actions": [],
+ "creation": "2026-12-08 13:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "title",
+  "status",
+  "company",
+  "file",
+  "cb_head",
+  "reference_doctype",
+  "reference_name",
+  "file_hash",
+  "sb_review",
+  "col_preview",
+  "preview",
+  "col_fields",
+  "supplier",
+  "supplier_name_read",
+  "supplier_nif",
+  "invoice_no",
+  "invoice_date",
+  "doc_type",
+  "is_valid_tax_invoice",
+  "currency",
+  "paid_with",
+  "cost_center",
+  "sb_totals",
+  "net_total",
+  "iva_total",
+  "cb_totals",
+  "withholding_total",
+  "withholding_on_invoice",
+  "grand_total",
+  "sb_lines",
+  "lines",
+  "sb_checks",
+  "warnings",
+  "error",
+  "sb_ai",
+  "model",
+  "ai_calls",
+  "input_tokens",
+  "output_tokens",
+  "cb_ai",
+  "lines_total",
+  "lines_kept",
+  "extracted_json"
+ ],
+ "fields": [
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Title",
+   "hidden": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Queued\nReading\nNeeds Review\nReady\nDraft Created\nSubmitted\nFailed\nDuplicate",
+   "default": "Queued",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "allow_on_submit": 0
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "file",
+   "fieldtype": "Attach",
+   "label": "Invoice file (PDF or photo)",
+   "reqd": 1
+  },
+  {
+   "fieldname": "cb_head",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "label": "Draft type",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Draft document",
+   "options": "reference_doctype",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "file_hash",
+   "fieldtype": "Data",
+   "label": "File hash",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_review",
+   "fieldtype": "Section Break",
+   "label": "Review"
+  },
+  {
+   "fieldname": "col_preview",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "preview",
+   "fieldtype": "HTML",
+   "label": "Preview"
+  },
+  {
+   "fieldname": "col_fields",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "supplier",
+   "fieldtype": "Link",
+   "label": "Supplier",
+   "options": "Supplier",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "supplier_name_read",
+   "fieldtype": "Data",
+   "label": "Supplier name on the invoice"
+  },
+  {
+   "fieldname": "supplier_nif",
+   "fieldtype": "Data",
+   "label": "Supplier NIF"
+  },
+  {
+   "fieldname": "invoice_no",
+   "fieldtype": "Data",
+   "label": "Invoice number",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "invoice_date",
+   "fieldtype": "Date",
+   "label": "Invoice date"
+  },
+  {
+   "fieldname": "doc_type",
+   "fieldtype": "Select",
+   "label": "Document type",
+   "options": "\nFT\nFR\nFS\nNC\nND\nVD\nRecibo\nOther"
+  },
+  {
+   "fieldname": "is_valid_tax_invoice",
+   "fieldtype": "Check",
+   "label": "Valid tax invoice (IVA deductible)",
+   "description": "A proper invoice with the supplier's NIF and a number. Off: IVA stays in the cost."
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency"
+  },
+  {
+   "fieldname": "paid_with",
+   "fieldtype": "Link",
+   "label": "Paid with",
+   "options": "Mode of Payment",
+   "description": "Leave empty when the invoice is on credit (to be paid later)."
+  },
+  {
+   "fieldname": "cost_center",
+   "fieldtype": "Link",
+   "label": "Cost center",
+   "options": "Cost Center"
+  },
+  {
+   "fieldname": "sb_totals",
+   "fieldtype": "Section Break",
+   "label": "Totals"
+  },
+  {
+   "fieldname": "net_total",
+   "fieldtype": "Currency",
+   "label": "Net total",
+   "options": "currency"
+  },
+  {
+   "fieldname": "iva_total",
+   "fieldtype": "Currency",
+   "label": "IVA",
+   "options": "currency"
+  },
+  {
+   "fieldname": "cb_totals",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "withholding_total",
+   "fieldtype": "Currency",
+   "label": "Withholding to deduct",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "withholding_on_invoice",
+   "fieldtype": "Currency",
+   "label": "Withholding printed on the invoice",
+   "options": "currency"
+  },
+  {
+   "fieldname": "grand_total",
+   "fieldtype": "Currency",
+   "label": "Total on the invoice",
+   "options": "currency",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "sb_lines",
+   "fieldtype": "Section Break",
+   "label": "Lines"
+  },
+  {
+   "fieldname": "lines",
+   "fieldtype": "Table",
+   "label": "Lines",
+   "options": "Expense Document Line"
+  },
+  {
+   "fieldname": "sb_checks",
+   "fieldtype": "Section Break",
+   "label": "Checks"
+  },
+  {
+   "fieldname": "warnings",
+   "fieldtype": "Long Text",
+   "label": "Warnings",
+   "read_only": 1
+  },
+  {
+   "fieldname": "error",
+   "fieldtype": "Long Text",
+   "label": "Error",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_ai",
+   "fieldtype": "Section Break",
+   "label": "AI details",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "model",
+   "fieldtype": "Data",
+   "label": "Model",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_calls",
+   "fieldtype": "Int",
+   "label": "AI calls",
+   "read_only": 1
+  },
+  {
+   "fieldname": "input_tokens",
+   "fieldtype": "Int",
+   "label": "Input tokens",
+   "read_only": 1
+  },
+  {
+   "fieldname": "output_tokens",
+   "fieldtype": "Int",
+   "label": "Output tokens",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_ai",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "lines_total",
+   "fieldtype": "Int",
+   "label": "Lines on the submitted document",
+   "read_only": 1
+  },
+  {
+   "fieldname": "lines_kept",
+   "fieldtype": "Int",
+   "label": "Lines submitted with the suggested account",
+   "read_only": 1
+  },
+  {
+   "fieldname": "extracted_json",
+   "fieldtype": "Code",
+   "label": "What the AI read",
+   "options": "JSON",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-08 13:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Isoft Expense AI",
+ "name": "Expense Document",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "email": 1,
+   "share": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "write": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "email": 1,
+   "share": 1,
+   "create": 1,
+   "delete": 1
+  },
+  {
+   "role": "Accounts User",
+   "read": 1,
+   "write": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "email": 1,
+   "share": 1,
+   "create": 1
+  },
+  {
+   "role": "Expense AI User",
+   "read": 1,
+   "write": 1,
+   "print": 1,
+   "report": 1,
+   "export": 1,
+   "email": 1,
+   "share": 1,
+   "create": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "track_changes": 1,
+ "autoname": "EXD-.YYYY.-.#####",
+ "title_field": "title",
+ "search_fields": "supplier,invoice_no,supplier_nif"
+}
