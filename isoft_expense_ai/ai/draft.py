@@ -55,24 +55,35 @@ def _posting_date(doc, settings):
 
 
 def _line_amounts(doc):
-    """Each line's amount to book. Deductible IVA goes to its own row; otherwise it stays in the cost."""
-    lines = []
-    total_net = sum(flt(l.net_amount) for l in doc.lines) or 1.0
-    for l in doc.lines:
+    """Each line's amount to book, adding up to the document's net total (plus
+    the IVA when it is not deductible, which then stays in the cost).
+
+    Line IVA is used only when the lines' IVA adds up to the IVA total; a
+    receipt whose IVA table is cut off has no usable line IVA, so the total IVA
+    is spread over the lines in proportion to their net amounts.
+    """
+    lines = list(doc.lines)
+    total_net = sum(flt(l.net_amount) for l in lines) or 1.0
+    iva_total = flt(doc.iva_total)
+    add_iva = bool(iva_total) and not doc.is_valid_tax_invoice
+    line_iva = sum(flt(l.iva_amount) for l in lines)
+    per_line = add_iva and abs(line_iva - iva_total) <= max(1.0, iva_total * 0.005)
+    out = []
+    for l in lines:
         amount = flt(l.net_amount)
-        if not doc.is_valid_tax_invoice and flt(doc.iva_total):
-            if l.iva_amount is not None and all(x.iva_amount is not None for x in doc.lines):
-                amount += flt(l.iva_amount)
-            else:
-                amount += flt(doc.iva_total) * flt(l.net_amount) / total_net
-        lines.append((l, flt(amount, 2)))
-    # Keep the cent the proportional split can lose.
-    if lines and not doc.is_valid_tax_invoice and flt(doc.iva_total):
-        diff = flt(flt(doc.net_total) + flt(doc.iva_total) - sum(a for _, a in lines), 2)
-        if abs(diff) < 1:
-            l, a = lines[-1]
-            lines[-1] = (l, flt(a + diff, 2))
-    return lines
+        if add_iva:
+            amount += flt(l.iva_amount) if per_line else iva_total * flt(l.net_amount) / total_net
+        out.append((l, flt(amount, 2)))
+    # Keep the cents rounding loses: the lines must carry exactly the printed total.
+    if out:
+        target = flt(doc.net_total) or total_net
+        if add_iva:
+            target += iva_total
+        diff = flt(target - sum(a for _, a in out), 2)
+        if diff and abs(diff) < 1:
+            l, a = out[-1]
+            out[-1] = (l, flt(a + diff, 2))
+    return out
 
 
 def _unit_uom():

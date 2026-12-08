@@ -7,6 +7,8 @@ so a made-up account cannot come back.
 
 import json
 
+import frappe
+
 from isoft_expense_ai.ai.llm import call_json
 
 SYSTEM = """You are the bookkeeper's assistant for {company}, a company in Angola that uses the Angolan chart of accounts (PGC).
@@ -71,6 +73,8 @@ def classify(settings, doc, lines, examples):
         }}},
     }
     content = [{"type": "text", "text": "Choose the account for each line.\n" + json.dumps(payload, ensure_ascii=False, default=str)}]
+    # Choosing among listed accounts from text is easy: the cheaper model is enough.
+    settings = frappe._dict(settings, openai_model=settings.openai_classify_model or settings.openai_model)
     data, meta = call_json(settings, system, content, schema, max_tokens=8000)
 
     warnings = []

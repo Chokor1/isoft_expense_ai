@@ -75,10 +75,18 @@
   {
    "fieldname": "openai_model",
    "fieldtype": "Data",
-   "label": "OpenAI model",
+   "label": "OpenAI model for reading",
+   "default": "gpt-5.6-terra",
+   "depends_on": "eval:doc.provider=='OpenAI'",
+   "description": "Reads the PDF or photo. gpt-5.6-terra (about $0.03 per invoice) reads scanned till receipts correctly; gpt-5.6-luna is 6x cheaper but misreads blurred NIFs and invoice numbers."
+  },
+  {
+   "fieldname": "openai_classify_model",
+   "fieldtype": "Data",
+   "label": "OpenAI model for choosing accounts",
    "default": "gpt-5.6-luna",
    "depends_on": "eval:doc.provider=='OpenAI'",
-   "description": "gpt-5.6-luna is the cheapest (about $0.005 per invoice). gpt-5.6-terra is stronger and about 10x the price."
+   "description": "Text only (the lines and the supplier's past entries), so the cheap model is enough."
   },
   {
    "fieldname": "openai_api_key",
@@ -225,7 +233,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-08 16:00:00.000000",
+ "modified": "2026-12-08 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "Isoft Expense AI",
  "name": "Expense AI Settings",

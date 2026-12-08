@@ -22,6 +22,7 @@ frappe.listview_settings['Expense Document'] = {
 		listview.page.add_inner_button(__('Upload invoices'), () => {
 			new frappe.ui.FileUploader({
 				allow_multiple: true,
+				make_attachments_public: false,
 				restrictions: { allowed_file_types: ['.pdf', '.jpg', '.jpeg', '.png', '.webp'] },
 				on_success(file) {
 					frappe.call({

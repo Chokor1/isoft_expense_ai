@@ -29,7 +29,7 @@ def upload(file_url, company=None):
         """update tabFile set attached_to_doctype = 'Expense Document', attached_to_name = %s,
                attached_to_field = 'file'
            where file_url = %s and ifnull(attached_to_name, '') = ''""",
-        (doc.name, file_url))
+        (doc.name, doc.file))  # doc.file: the private URL after before_insert moved it
     return doc.name
 
 
