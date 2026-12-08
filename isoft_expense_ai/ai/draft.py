@@ -49,6 +49,8 @@ def _check_ready(doc, settings, force):
 
 
 def _posting_date(doc, settings):
+    if doc.get("posting_date"):
+        return doc.posting_date
     if settings.posting_date_from == "Invoice date" and doc.invoice_date:
         return doc.invoice_date
     return nowdate()
@@ -174,7 +176,9 @@ def _rate(doc, posting_date):
     return rate, note
 
 
-def _journal_entry(doc, settings):
+def _journal_entry(doc, settings, insert=True):
+    """The Journal Entry for the document; insert=False builds it in memory
+    only (the dashboard preview), with no side effects on the document."""
     je = frappe.new_doc("Journal Entry")
     je.company = doc.company
     je.posting_date = _posting_date(doc, settings)
@@ -184,6 +188,7 @@ def _journal_entry(doc, settings):
     rate, rate_note = _rate(doc, je.posting_date)
     if rate_note:
         je.user_remark += "\n" + rate_note
+    if rate_note and insert:
         _note_on_document(doc, "The document is in %s: the Journal Entry is in company currency, %s. "
                                "Check the rate." % (doc.currency, rate_note))
     total = 0.0
@@ -228,7 +233,69 @@ def _journal_entry(doc, settings):
                                "party_type": "Supplier", "party": doc.supplier,
                                "credit_in_account_currency": flt(total, 2)})
     je.flags.expense_document = doc.name
+    if insert:
+        je.insert()
+    return je
+
+
+def preview(doc):
+    """What Approve will book, without saving anything: {rows, debit, credit, problem}."""
+    settings = get_settings()
+    out = {"target": settings.target_document, "rows": [], "debit": 0.0, "credit": 0.0, "problem": None}
+    if settings.target_document != "Journal Entry":
+        return out
+    try:
+        je = _journal_entry(doc, settings, insert=False)
+    except frappe.ValidationError as e:
+        frappe.clear_messages()
+        out["problem"] = frappe.utils.strip_html(str(e))
+        return out
+    for row in je.accounts:
+        out["rows"].append({"account": row.account, "party": row.get("party"),
+                            "debit": flt(row.debit_in_account_currency), "credit": flt(row.credit_in_account_currency),
+                            "remark": row.get("user_remark") or ""})
+        out["debit"] += flt(row.debit_in_account_currency)
+        out["credit"] += flt(row.credit_in_account_currency)
+    out["posting_date"] = str(je.posting_date)
+    out["reference"] = je.cheque_no
+    if any(not r["account"] for r in out["rows"]):
+        out["problem"] = _("Choose an account for every line.")
+    return out
+
+
+def manual_entry(doc):
+    """A draft Journal Entry for the accountant to finish by hand in the form.
+
+    Filled with everything that is known (lines, IVA, supplier); rows still
+    missing an account are left blank, so it is saved without validation and
+    the form validates it on the next save, as any entry typed by hand.
+    """
+    settings = get_settings()
+    try:
+        je = _journal_entry(doc, settings, insert=False)
+    except frappe.ValidationError:
+        frappe.clear_messages()
+        je = frappe.new_doc("Journal Entry")
+        je.company = doc.company
+        je.posting_date = _posting_date(doc, settings)
+        je.cheque_no = doc.invoice_no or doc.name
+        je.cheque_date = doc.invoice_date or je.posting_date
+        je.user_remark = _remark(doc)
+        for line in doc.lines:
+            je.append("accounts", {"account": line.account, "debit_in_account_currency": flt(line.net_amount),
+                                   "cost_center": doc.cost_center, "user_remark": line.description})
+        if not doc.lines and flt(doc.net_total):
+            je.append("accounts", {"debit_in_account_currency": flt(doc.net_total), "cost_center": doc.cost_center})
+        if doc.is_valid_tax_invoice and flt(doc.iva_total) and settings.iva_account:
+            je.append("accounts", {"account": settings.iva_account, "debit_in_account_currency": flt(doc.iva_total)})
+        je.append("accounts", {"party_type": "Supplier" if doc.supplier else None, "party": doc.supplier,
+                               "credit_in_account_currency": flt(doc.grand_total) - flt(doc.withholding_total)})
+    je.flags.ignore_mandatory = True
+    je.flags.ignore_validate = True
+    je.flags.ignore_links = True
     je.insert()
+    _attach_file(doc, je)
+    doc.db_set({"reference_doctype": je.doctype, "reference_name": je.name, "status": "Manual", "is_manual": 1})
     return je
 
 

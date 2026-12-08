@@ -22,6 +22,7 @@
   "supplier_nif",
   "invoice_no",
   "invoice_date",
+  "posting_date",
   "doc_type",
   "is_valid_tax_invoice",
   "currency",
@@ -47,7 +48,18 @@
   "cb_ai",
   "lines_total",
   "lines_kept",
-  "extracted_json"
+  "extracted_json",
+  "sb_approval",
+  "notes",
+  "is_manual",
+  "approved_by",
+  "approved_on",
+  "cb_feedback",
+  "feedback",
+  "feedback_reasons",
+  "feedback_note",
+  "feedback_by",
+  "feedback_on"
  ],
  "fields": [
   {
@@ -60,7 +72,7 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "Queued\nReading\nNeeds Review\nReady\nDraft Created\nSubmitted\nFailed\nDuplicate",
+   "options": "Queued\nReading\nNeeds Review\nReady\nDraft Created\nManual\nSubmitted\nFailed\nDuplicate",
    "default": "Queued",
    "read_only": 1,
    "in_list_view": 1,
@@ -152,6 +164,12 @@
    "fieldname": "invoice_date",
    "fieldtype": "Date",
    "label": "Invoice date"
+  },
+  {
+   "fieldname": "posting_date",
+   "fieldtype": "Date",
+   "label": "Posting date",
+   "description": "Date of the Journal Entry. Empty: the rule in Expense AI Settings."
   },
   {
    "fieldname": "doc_type",
@@ -305,10 +323,75 @@
    "label": "What the AI read",
    "options": "JSON",
    "read_only": 1
+  },
+  {
+   "fieldname": "sb_approval",
+   "fieldtype": "Section Break",
+   "label": "Approval",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  },
+  {
+   "fieldname": "is_manual",
+   "fieldtype": "Check",
+   "label": "Booked by hand",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved on",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_feedback",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "feedback",
+   "fieldtype": "Select",
+   "label": "Result",
+   "options": "\nGood\nBad",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "feedback_reasons",
+   "fieldtype": "Small Text",
+   "label": "What was wrong",
+   "read_only": 1
+  },
+  {
+   "fieldname": "feedback_note",
+   "fieldtype": "Small Text",
+   "label": "Feedback note"
+  },
+  {
+   "fieldname": "feedback_by",
+   "fieldtype": "Link",
+   "label": "Feedback by",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "feedback_on",
+   "fieldtype": "Datetime",
+   "label": "Feedback on",
+   "read_only": 1
   }
  ],
  "links": [],
- "modified": "2026-12-08 13:00:00.000000",
+ "modified": "2026-12-08 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Isoft Expense AI",
  "name": "Expense Document",

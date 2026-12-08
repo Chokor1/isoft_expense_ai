@@ -16,11 +16,13 @@ after_migrate = "isoft_expense_ai.install.after_migrate"
 # Record what was submitted from each Expense Document; free it on cancel/delete.
 doc_events = {
     "Purchase Invoice": {
+        "before_submit": "isoft_expense_ai.ai.guard.before_submit",
         "on_submit": "isoft_expense_ai.ai.learn.on_submit",
         "on_cancel": "isoft_expense_ai.ai.learn.on_cancel",
         "on_trash": "isoft_expense_ai.ai.learn.on_trash",
     },
     "Journal Entry": {
+        "before_submit": "isoft_expense_ai.ai.guard.before_submit",
         "on_submit": "isoft_expense_ai.ai.learn.on_submit",
         "on_cancel": "isoft_expense_ai.ai.learn.on_cancel",
         "on_trash": "isoft_expense_ai.ai.learn.on_trash",

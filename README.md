@@ -29,6 +29,32 @@ Drafts are created automatically after reading; automatic submit is an option, o
    accounts, the rule is limited to the line's first meaningful word.
 6. On submit, `ai/learn.py` records how many lines kept the suggested account (`lines_kept / lines_total`).
 
+### Expense AI page (/app/expense-ai-center)
+
+The accountant's inbox, in the Invenza layout (sidebar, light/dark from the desk theme).
+
+* **Upload**: drop PDFs or photos anywhere on the page, paste a screenshot, or use
+  Upload invoices. Files are private; reading starts straight away and the queue updates live.
+* **Queue**: Inbox, Ready to approve, Needs attention, Booked by hand, Approved, Reported results.
+* **Document**: the file beside what was read: supplier, number, dates, posting date,
+  totals, lines with their account (and where it came from: rule, history, AI), the exact
+  Journal Entry that will be booked, this supplier's last bookings, notes.
+* **Approve & submit**: saves any edits, rebuilds the draft if the AI's draft was not
+  touched, creates and submits the Journal Entry in one step. The row is locked and the
+  version checked, so a double click or a second person cannot book it twice.
+* **Make manual**: a linked draft Journal Entry, filled with what is known, opened in the
+  form; submitting it there closes the document.
+* **Delete**: pending documents only (with their draft and file); the uploader or an Accounts Manager.
+* **Duplicates** (`ai/guard.py`): an invoice already in a submitted entry (same file, or same
+  supplier + invoice number) cannot be approved, and its draft cannot be submitted from the
+  Journal Entry form either (before_submit hook). Lookalikes ask for confirmation.
+* **Report a bad result**: reasons + note per document; Insights shows accuracy, what went
+  wrong, suppliers corrected most (add a rule from there), weekly outcomes and reading cost.
+* **Account rules**: list, switch off, delete, or add a supplier (+ word) → account rule.
+
+The app tile (Expense AI, green sparkles) is in the ISOFT app catalogue with
+"promote when missing" off: it only shows where the app is installed.
+
 ### Setup
 
 1. OpenAI: paste the key in **Expense AI Settings → OpenAI API key** (model `gpt-5.6-luna` by default).

@@ -42,17 +42,21 @@ def on_submit(doc, method=None):
         if line.suggested_account and left[line.suggested_account] >= need:
             left[line.suggested_account] -= need
             kept += 1
-    ed.db_set({"status": "Submitted", "lines_total": len(ed.lines), "lines_kept": kept})
+    values = {"status": "Submitted", "lines_total": len(ed.lines), "lines_kept": kept}
+    if not ed.approved_by:
+        # Submitted from the Journal Entry form rather than the dashboard.
+        values.update(approved_by=frappe.session.user, approved_on=frappe.utils.now_datetime())
+    ed.db_set(values)
 
 
 def on_cancel(doc, method=None):
     ed = _source(doc)
     if ed:
         ed.db_set({"status": "Needs Review", "reference_doctype": None, "reference_name": None,
-                   "lines_total": 0, "lines_kept": 0})
+                   "lines_total": 0, "lines_kept": 0, "is_manual": 0, "approved_by": None, "approved_on": None})
 
 
 def on_trash(doc, method=None):
     ed = _source(doc)
     if ed and doc.docstatus == 0:
-        ed.db_set({"status": "Needs Review", "reference_doctype": None, "reference_name": None})
+        ed.db_set({"status": "Needs Review", "reference_doctype": None, "reference_name": None, "is_manual": 0})
