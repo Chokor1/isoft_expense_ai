@@ -1,0 +1,18 @@
+include MANIFEST.in
+include requirements.txt
+include *.json
+include *.md
+include *.py
+include *.txt
+recursive-include isoft_expense_ai *.css
+recursive-include isoft_expense_ai *.csv
+recursive-include isoft_expense_ai *.html
+recursive-include isoft_expense_ai *.ico
+recursive-include isoft_expense_ai *.js
+recursive-include isoft_expense_ai *.json
+recursive-include isoft_expense_ai *.md
+recursive-include isoft_expense_ai *.png
+recursive-include isoft_expense_ai *.py
+recursive-include isoft_expense_ai *.svg
+recursive-include isoft_expense_ai *.txt
+recursive-exclude isoft_expense_ai *.pyc
