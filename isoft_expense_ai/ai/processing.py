@@ -41,7 +41,7 @@ def process(name):
         warnings += resolve.find_supplier(doc)
         duplicate, dup_warnings = resolve.find_duplicates(doc)
         warnings += dup_warnings
-        warnings += resolve.check_amounts(doc, data.get("customer_nif"))
+        warnings += resolve.check_amounts(doc, data.get("customer_nif"), data.get("customer_name"))
 
         history = resolve.supplier_history(doc.company, doc.supplier, settings.history_months)
         unresolved = resolve.choose_accounts(doc, settings, history)

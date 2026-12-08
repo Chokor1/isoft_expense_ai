@@ -234,7 +234,7 @@ def find_duplicates(doc):
 
 # --- 4. arithmetic and IVA validity ------------------------------------------
 
-def check_amounts(doc, customer_nif):
+def check_amounts(doc, customer_nif, customer_name=None):
     warnings = []
     lines_net = sum(flt(l.net_amount) for l in doc.lines)
     if doc.net_total and abs(lines_net - doc.net_total) > tolerance(doc.net_total):
@@ -269,9 +269,15 @@ def check_amounts(doc, customer_nif):
         reasons.append("the supplier NIF was not read")
     if not doc.invoice_no:
         reasons.append("the invoice number was not read")
-    if company_nif and norm_nif(customer_nif) != company_nif:
-        reasons.append("it is not addressed to this company's NIF %s (reads %s)"
-                       % (company_nif, norm_nif(customer_nif) or "none"))
+    read_nif = norm_nif(customer_nif)
+    if company_nif and read_nif != company_nif:
+        if _is_company_misread(doc.company, company_nif, read_nif, customer_name):
+            warnings.append("The customer NIF was read as %s; it was taken as %s's NIF %s because the customer "
+                            "name is the company's and the digits are almost the same. Check it on the document."
+                            % (read_nif, doc.company, company_nif))
+        else:
+            reasons.append("it is not addressed to this company's NIF %s (reads %s)"
+                           % (company_nif, read_nif or "none"))
     doc.is_valid_tax_invoice = 0 if reasons else 1
     if reasons and flt(doc.iva_total):
         warnings.append("IVA of %s treated as NOT deductible because %s. Tick 'Valid tax invoice' if that is wrong."
@@ -303,6 +309,28 @@ def auto_draft_blockers(doc, data):
                 abs(expected - flt(doc.withholding_on_invoice) - doc.grand_total) > tolerance(doc.grand_total):
             out.append("net + IVA does not match the total")
     return out
+
+
+def _edit_distance(a, b):
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def _is_company_misread(company, company_nif, read_nif, customer_name):
+    """A till receipt's small print loses or swaps a digit of the company's NIF.
+    Accept it only when the customer printed is the company itself and the NIF
+    is at most two digits off."""
+    if not read_nif or not customer_name:
+        return False
+    names = {norm_name(company), norm_name(frappe.get_cached_value("Company", company, "company_name"))}
+    if norm_name(customer_name) not in names:
+        return False
+    return _edit_distance(read_nif, company_nif) <= 2
 
 
 # --- 5. accounts from rules and history --------------------------------------

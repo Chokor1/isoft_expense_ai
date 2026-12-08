@@ -77,7 +77,7 @@ def main():
             tokens["in"] += meta["input_tokens"]; tokens["out"] += meta["output_tokens"]
             resolve.apply_extraction(doc, data)
             resolve.find_supplier(doc)
-            resolve.check_amounts(doc, data.get("customer_nif"))
+            resolve.check_amounts(doc, data.get("customer_nif"), data.get("customer_name"))
             history = resolve.supplier_history(company, doc.supplier, settings.history_months, before=e.posting_date)
             unresolved = resolve.choose_accounts(doc, settings, history)
             if unresolved:
