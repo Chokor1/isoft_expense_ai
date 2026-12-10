@@ -37,17 +37,17 @@ The accountant's inbox, in the Invenza layout (sidebar, light/dark from the desk
   Upload invoices. Files are private; reading starts straight away and the queue updates live.
 * **Queue**: Inbox, Ready to approve, Needs attention, Booked by hand, Approved, Reported results.
 * **Document**: opens only when a row is clicked (switching section closes it; Esc or ×
-  too). The file sits beside a short summary: checks, net / IVA (deducted or kept in cost) /
-  withholding / total, supplier, accounts, posting date, payment, and the exact Journal Entry
-  that will be booked. "Edit invoice and lines" opens the full editor (opened by itself
-  when the supplier or an account is missing); "Notes and history" holds notes, this
-  supplier's last bookings and reading details.
-* **Approve & submit**: saves any edits, rebuilds the draft if the AI's draft was not
-  touched, creates and submits the Journal Entry in one step. The row is locked and the
+  too). The file sits beside a read-only summary: checks, supplier, NIF, invoice reference,
+  invoice and posting dates, and the entry's accounts with debit / credit. Nothing is edited
+  on the page; changes are made in the Journal Entry form.
+* **Approve & submit**: creates and submits the Journal Entry in one step. The row is locked and the
   version checked, so a double click or a second person cannot book it twice.
 * **Open journal entry**: the AI's draft (created if needed, after the duplicate check)
   opens in the Journal Entry form to edit and submit; submitting it there closes the
-  document (`learn.on_submit`). Coming back to the tab refreshes the page.
+  document (`learn.on_submit`). If the draft cannot be built (missing supplier or
+  account) an empty linked entry opens instead. Coming back to the tab refreshes the page.
+* **… menu**: Mark as read correctly, Report a bad result, Add a note, Book by hand,
+  Read again, Open full form, Delete.
 * **Book by hand (empty entry)**, in the … menu: a linked draft with no accounts, for
   documents the AI cannot prepare; submitting it closes the document.
 * **Delete**: pending documents only (with their draft and file); the uploader or an Accounts Manager.

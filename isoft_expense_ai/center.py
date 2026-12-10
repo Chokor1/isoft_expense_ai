@@ -366,7 +366,16 @@ def open_entry(name, modified=None, notes=None, confirm_warnings=0):
         return {"confirm": found["warn"]}
     if doc.reference_name:
         doc.db_set({"reference_doctype": None, "reference_name": None})
-    target = draft.create_draft(doc, force=1)
+    frappe.db.savepoint("eai_open_entry")
+    try:
+        target = draft.create_draft(doc, force=1)
+    except frappe.ValidationError:
+        # Not complete enough for the AI's entry (an account or the supplier's
+        # payable is missing): the accountant finishes it in the form instead.
+        frappe.db.rollback(save_point="eai_open_entry")
+        frappe.clear_messages()
+        doc.reload()
+        target = draft.manual_entry(doc)
     return {"doctype": target.doctype, "name": target.name}
 
 
