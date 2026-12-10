@@ -5,6 +5,7 @@ Document and checks the version the person was looking at, so a double click,
 two people, or a stale screen can never book the same invoice twice.
 """
 
+import re
 from collections import Counter
 
 import frappe
@@ -106,6 +107,12 @@ def _require_rate(doc):
                      title=_("Exchange rate"))
 
 
+def _require_invoice_no(doc):
+    if cint(doc.invoice_no_unclear) or not doc.invoice_no:
+        frappe.throw(_("The invoice number was not read clearly. Type it as printed on the document first."),
+                     title=_("Invoice number"))
+
+
 def _rate_info(doc, ref):
     company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
     if not doc.currency or doc.currency == company_currency:
@@ -193,7 +200,8 @@ def get_document(name):
         "name", "title", "status", "company", "supplier_name_read", "supplier_nif", "withholding_total",
         "error", "file", "model", "input_tokens", "output_tokens", "ai_calls", "lines_total", "lines_kept",
         "notes", "is_manual", "approved_by", "approved_on", "feedback", "feedback_reasons", "feedback_note",
-        "feedback_by", "feedback_on", "owner", "creation", "modified")}
+        "feedback_by", "feedback_on", "owner", "creation", "modified", "invoice_no_unclear",
+        "source_document", "file_part")}
     out["modified"] = str(doc.modified)
     out["supplier_label"] = frappe.db.get_value("Supplier", doc.supplier, "supplier_name") if doc.supplier else None
     # Duplicate notes saved at reading time are replaced by the live check below.
@@ -258,7 +266,8 @@ def _can(doc, ref, booked_elsewhere=False):
     return {
         "edit": 1 if write and open_ and doc.status not in ("Queued", "Reading") and not (ref and ref.edited) else 0,
         "approve": 1 if write and open_ and doc.status not in ("Queued", "Reading", "Failed") and not submitted
-                   and not booked_elsewhere and (ref or not resolve.needs_rate(doc)) else 0,
+                   and not booked_elsewhere and (ref or not resolve.needs_rate(doc))
+                   and (ref or not (cint(doc.invoice_no_unclear) or not doc.invoice_no)) else 0,
         "manual": 1 if write and open_ and doc.status not in ("Queued", "Reading") and not submitted
                   and not booked_elsewhere else 0,
         "delete": 1 if open_ and not submitted and (frappe.has_permission(DOCTYPE, "delete", doc=doc)
@@ -346,6 +355,7 @@ def approve(name, modified=None, notes=None, confirm_warnings=0):
         target = frappe.get_doc(ref.doctype, ref.name)
     else:
         _require_rate(doc)
+        _require_invoice_no(doc)
         if doc.reference_name:
             doc.db_set({"reference_doctype": None, "reference_name": None})
         # The check above is fresher than the status set when it was read.
@@ -378,6 +388,7 @@ def open_entry(name, modified=None, notes=None, confirm_warnings=0):
     if ref:
         return {"doctype": ref.doctype, "name": ref.name}
     _require_rate(doc)
+    _require_invoice_no(doc)
 
     found = guard.duplicate_check(doc)
     if found["block"]:
@@ -420,6 +431,59 @@ def set_exchange_rate(name, rate, modified=None):
     if had_draft and doc.status == "Draft Created":
         values["status"] = "Needs Review"
     doc.db_set(values)
+    return get_document(name)
+
+
+@frappe.whitelist()
+def set_invoice_no(name, invoice_no, modified=None):
+    """The accountant types the invoice number the AI could not read clearly. The
+    duplicate check runs again with it, and the draft is made if nothing else holds it."""
+    doc = _lock(name)
+    _same_version(doc, modified)
+    invoice_no = re.sub(r"\s+", " ", invoice_no or "").strip()
+    if not invoice_no:
+        frappe.throw(_("Type the invoice number as printed on the document."))
+    if doc.status not in OPEN or doc.status in ("Queued", "Reading"):
+        frappe.throw(_("The invoice number can only be set on a pending document."))
+    if not _drop_untouched_draft(doc):
+        frappe.throw(_("The draft {0} was edited or submitted: change the reference in the journal entry itself.")
+                     .format(doc.reference_name))
+    doc.reload()
+    doc.invoice_no = invoice_no
+    doc.invoice_no_unclear = 0
+    warnings = []
+    for w in _warnings(doc.warnings):
+        low = w.lower()
+        if "invoice number" in low and ("not clear" in low or "could not be read" in low or "typed" in low):
+            continue
+        if w.startswith("Could not read:"):
+            rest = [f.strip() for f in w[len("Could not read:"):].strip().rstrip(".").split(",")
+                    if f.strip() and f.strip() != "invoice_no"]
+            if not rest:
+                continue
+            w = "Could not read: %s." % ", ".join(rest)
+        if w.startswith("No draft was created automatically"):
+            continue
+        warnings.append(w)
+    duplicate, dup = resolve.find_duplicates(doc)
+    warnings = [w for w in warnings if w not in dup] + dup
+    warnings.append("Invoice number typed by %s." % frappe.utils.get_fullname(frappe.session.user))
+    doc.warnings = "\n".join("• " + w for w in warnings)
+    if duplicate:
+        doc.status = "Duplicate"
+    elif doc.status == "Draft Created":
+        doc.status = "Needs Review"
+    doc.flags.from_processing = True
+    doc.save(ignore_permissions=True)
+    settings = get_settings()
+    if settings.auto_create_draft and doc.status in ("Ready", "Needs Review"):
+        import json
+        data = json.loads(doc.extracted_json or "{}")
+        data["multiple_documents"] = False if doc.file_part else data.get("multiple_documents")
+        resolve.check_unusual(doc)  # sets the holds (re-issue, amount jump) for the blockers
+        if not resolve.auto_draft_blockers(doc, data):
+            frappe.db.commit()
+            processing.auto_draft(name, settings)
     return get_document(name)
 
 

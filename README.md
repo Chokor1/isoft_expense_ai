@@ -11,17 +11,23 @@ Drafts are created automatically after reading; automatic submit is an option, o
 2. A background job (queue `long`) reads the file: `ai/extract.py` (call 1, the PDF goes to the provider, JSON comes back).
    `ai/llm.py` speaks to OpenAI (Responses API, strict JSON schema, `store: false`) or Claude.
 3. `ai/resolve.py`, no AI: supplier by NIF, duplicates (same file, same supplier + invoice number in a
-   Purchase Invoice, invoice number in a Journal Entry reference), arithmetic, whether IVA is deductible
-   (tax invoice addressed to the company's NIF), account from **Expense Account Rules**, then from the
-   **supplier's history**.
+   Purchase Invoice, invoice number in a Journal Entry reference), arithmetic, account from
+   **Expense Account Rules**, then from the **supplier's history**. IVA printed on the document is
+   deducted (whether or not the invoice number or a NIF could be read); accounts marked
+   **IVA never deductible** keep it in the cost. An invoice addressed to another company's NIF
+   is flagged for a check.
 4. `ai/classify.py` (call 2, text only) runs only for lines still without an account. It can only answer
    with an account listed in Expense AI Settings.
 5. With **Create the draft automatically** on (default), the draft is made as soon as every line has an
    account; if it cannot be made (no supplier found, say) the reason is added to the warnings and the
    accountant finishes it from the Expense Document (PDF on the left, fields on the right) with **Create draft**.
-   No draft is made automatically when the file is not a supplier invoice (proforma, quote), holds
-   several invoices, the totals do not add up, or the invoice number cannot be read (duplicates could
-   not be checked); the reason is written in the warnings. A document in a foreign currency waits
+   No draft is made automatically when the file is not a supplier invoice (proforma, quote), the
+   totals do not add up, or the invoice number is not clear (not read, or cut off like "FT /4"):
+   the page then asks the accountant to **type the invoice number**; the duplicate check runs again
+   with it and the draft is made. **Several documents in one file**: copies of the same invoice
+   (Original, Duplicado, 2ª via) are read once; each different invoice gets its own Expense Document
+   on the same file ("Split from"), read and drafted on its own. Split documents are not each other's
+   duplicates; the same file uploaded again still is. A document in a foreign currency waits
    for the accountant to **confirm the exchange rate** on the page (offered: the last rate confirmed
    for that currency, else the latest Currency Exchange, else 0); the entry is then built in company
    currency at that rate, with the rate in the remark. Changing a confirmed rate drops an untouched draft.

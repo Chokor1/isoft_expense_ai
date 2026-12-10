@@ -13,6 +13,8 @@
   "reference_doctype",
   "reference_name",
   "file_hash",
+  "source_document",
+  "file_part",
   "sb_review",
   "col_preview",
   "preview",
@@ -21,6 +23,7 @@
   "supplier_name_read",
   "supplier_nif",
   "invoice_no",
+  "invoice_no_unclear",
   "invoice_date",
   "posting_date",
   "doc_type",
@@ -121,6 +124,20 @@
    "read_only": 1
   },
   {
+   "fieldname": "source_document",
+   "fieldtype": "Link",
+   "options": "Expense Document",
+   "label": "Split from",
+   "read_only": 1,
+   "description": "The file holds several invoices; this one was split from that document."
+  },
+  {
+   "fieldname": "file_part",
+   "fieldtype": "Data",
+   "label": "Invoice in the file",
+   "read_only": 1
+  },
+  {
    "fieldname": "sb_review",
    "fieldtype": "Section Break",
    "label": "Review"
@@ -161,6 +178,14 @@
    "fieldtype": "Data",
    "label": "Invoice number",
    "in_list_view": 1
+  },
+  {
+   "fieldname": "invoice_no_unclear",
+   "fieldtype": "Check",
+   "label": "Invoice number not clear",
+   "read_only": 1,
+   "default": "0",
+   "description": "Set when the invoice number could not be read clearly; cleared when a person types it."
   },
   {
    "fieldname": "invoice_date",
@@ -408,7 +433,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-10 12:16:38.000000",
+ "modified": "2026-12-10 12:57:31.551136",
  "modified_by": "Administrator",
  "module": "Isoft Expense AI",
  "name": "Expense Document",

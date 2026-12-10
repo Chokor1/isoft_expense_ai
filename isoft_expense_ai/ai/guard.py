@@ -15,7 +15,7 @@ import re
 import frappe
 from frappe import _
 
-from isoft_expense_ai.ai.resolve import norm_ref
+from isoft_expense_ai.ai.resolve import file_family, norm_ref
 
 
 def _link(doctype, name):
@@ -29,9 +29,12 @@ def duplicate_check(ed, exclude=None):
     exclude = exclude or ed.get("reference_name")
 
     if ed.file_hash:
+        family = file_family(ed)  # other invoices split from the same PDF
         for o in frappe.get_all("Expense Document",
                                 filters={"file_hash": ed.file_hash, "name": ("!=", ed.name)},
                                 fields=["name", "status", "reference_doctype", "reference_name"]):
+            if o.name in family:
+                continue
             if o.status == "Submitted" and o.reference_name:
                 block.append(dict(_link(o.reference_doctype, o.reference_name),
                                   message=_("This file is already booked in {0} {1} ({2}).")

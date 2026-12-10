@@ -890,7 +890,9 @@ class ExpenseAICenter {
 
 	/** Read only: what will be booked. Changes are made in the Journal Entry form. */
 	html_body(d, cur, read_name) {
-		const checks = d.status === 'Submitted' ? [] : (d.warnings || []).filter(w => !w.startsWith(UNCLEAR));
+		const ask_no = this.needs_invoice_no(d);
+		const checks = d.status === 'Submitted' ? [] : (d.warnings || []).filter(w => !w.startsWith(UNCLEAR)
+			&& !(ask_no && w.startsWith('The invoice number')));
 		const e = d.entry || {};
 		const posting = e.posting_date || d.posting_date;
 		const ref = d.invoice_no || (e.reference && e.reference !== d.name ? e.reference : '');
@@ -900,11 +902,14 @@ class ExpenseAICenter {
 			${checks.length > 2 ? `<button class="eai-toggle-more">${__('Show all {0} checks', [checks.length])}</button>` : ''}
 		</div>` : ''}
 		<div class="eai-section tight">
+			${ask_no ? this.html_invoice_no(d) : ''}
 			<dl class="eai-sum-dl">
 				<dt>${__('Supplier')}</dt><dd>${d.supplier ? esc(d.supplier_label || d.supplier)
 					: `<span class="warn">${d.paid_with ? __('None: paid with {0}', [esc(d.paid_with)]) : __('Not found')}</span>${read_name || d.supplier_nif ? ` <span class="sub">${__('read')}: ${esc(read_name || '')}${d.supplier_nif ? ' · NIF ' + esc(d.supplier_nif) : ''}</span>` : ''}`}</dd>
 				${d.supplier_nif && d.supplier ? `<dt>NIF</dt><dd class="tnum">${esc(d.supplier_nif)}</dd>` : ''}
-				<dt>${__('Reference')}</dt><dd class="tnum">${ref ? esc(ref) : `<span class="warn">${__('Not read')}</span>`}</dd>
+				<dt>${__('Reference')}</dt><dd class="tnum">${ref && !d.invoice_no_unclear ? esc(ref)
+					: `<span class="warn">${d.invoice_no_unclear && d.invoice_no ? __('Not clear') : __('Not read')}</span>${ref ? ` <span class="sub">${__('read')}: ${esc(ref)}</span>` : ''}`}</dd>
+				${d.source_document ? `<dt>${__('File')}</dt><dd>${__('Shared: split from {0}', [`<a href="#" data-select="${esc(d.source_document)}">${esc(d.source_document)}</a>`])}</dd>` : ''}
 				<dt>${__('Invoice date')}</dt><dd>${d.invoice_date ? esc(fdate(d.invoice_date)) : '—'}</dd>
 				<dt>${__('Posting date')}</dt><dd>${posting ? esc(fdate(posting)) : esc(this.boot.posting_date_from === 'Invoice date' ? __('The invoice date') : __('The day it is approved'))}</dd>
 			</dl>
@@ -913,6 +918,25 @@ class ExpenseAICenter {
 			<div class="eai-section-h"><h3>${d.reference && d.reference.docstatus === 1 ? __('Booked entry') : d.reference ? __('Draft entry') : __('Entry to be booked')}</h3>
 				<span class="aside">${d.reference ? `<a data-newtab href="/app/${frappe.router.slug(d.reference.doctype)}/${encodeURIComponent(d.reference.name)}">${esc(d.reference.name)} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:10px"></i></a>` : ''}</span></div>
 			${this.html_entry(e, d)}
+		</div>`;
+	}
+
+	needs_invoice_no(d) {
+		return !!(d.invoice_no_unclear || !d.invoice_no) && !d.reference && d.can && d.can.edit
+			&& !['Submitted', 'Queued', 'Reading', 'Failed'].includes(d.status);
+	}
+
+	/** The AI could not read the invoice number clearly: the accountant types it. */
+	html_invoice_no(d) {
+		return `<div class="eai-rate eai-invno">
+			<div class="eai-rate-q"><i class="fa-solid fa-hashtag"></i><div><b>${__('Type the invoice number')}</b>
+				${d.invoice_no ? __('The AI was not sure of it (it read “{0}”).', [esc(d.invoice_no)]) : __('The AI could not read it.')}
+				${__('Type it as printed on the document: it is checked against invoices already booked.')}</div></div>
+			<div class="eai-rate-row">
+				<input class="eai-rate-input eai-invno-input" type="text" autocomplete="off" spellcheck="false"
+					aria-label="${__('Invoice number')}" placeholder="${__('e.g. FT FT2026/123')}" value="${esc(d.invoice_no || '')}">
+				<button class="eai-btn sm primary eai-invno-ok">${__('Confirm')}</button>
+			</div>
 		</div>`;
 	}
 
@@ -976,6 +1000,7 @@ class ExpenseAICenter {
 		if (blocked) why = __('Already booked');
 		else if (['Queued', 'Reading'].includes(d.status)) why = __('Still reading');
 		else if (d.status === 'Failed') why = __('Read again or book it by hand');
+		else if (this.needs_invoice_no(d)) why = __('Type the invoice number first');
 		else if (d.entry && d.entry.problem && !(d.reference && d.reference.edited)) why = d.entry.problem;
 		const can_approve = can.approve && !blocked && !(['Queued', 'Reading', 'Failed'].includes(d.status));
 		return `<div class="eai-actions">
@@ -1032,6 +1057,8 @@ class ExpenseAICenter {
 		};
 		$rate.on('input', rate_hint).on('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); this.confirm_rate(); } });
 		$d.find('.eai-rate-ok').on('click', () => this.confirm_rate());
+		$d.find('.eai-invno-ok').on('click', () => this.confirm_invoice_no());
+		$d.find('.eai-invno-input').on('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); this.confirm_invoice_no(); } });
 		const $menu = $d.find('.eai-menu');
 		$d.find('.eai-more').on('click', (e) => { e.stopPropagation(); $menu.toggleClass('open'); });
 		$(document).off('click.eaimenu').on('click.eaimenu', () => $menu.removeClass('open'));
@@ -1096,6 +1123,31 @@ class ExpenseAICenter {
 	reload_if_stale(e) {
 		const exc = e && e.exc_type;
 		if (exc === 'TimestampMismatchError') this.load_doc(this.current, true);
+	}
+
+	async confirm_invoice_no() {
+		const d = this.doc;
+		if (!d || this.busy) return;
+		const $in = this.$detail.find('.eai-invno-input');
+		const no = ($in.val() || '').replace(/\s+/g, ' ').trim();
+		if (!no) {
+			frappe.show_alert({ message: __('Type the invoice number as printed on the document.'), indicator: 'orange' });
+			$in.focus();
+			return;
+		}
+		this.busy = true;
+		this.$detail.find('.eai-invno-ok').prop('disabled', true).html(`<i class="fa-solid fa-circle-notch fa-spin"></i>`);
+		try {
+			this.doc = await api('set_invoice_no', { name: d.name, invoice_no: no, modified: d.modified });
+			this.render_detail();
+			this.refresh_list();
+			frappe.show_alert({ message: this.doc.reference ? __('Invoice number saved; the draft is ready.')
+				: this.doc.status === 'Duplicate' ? __('This invoice number is already booked.') : __('Invoice number saved.'),
+				indicator: this.doc.status === 'Duplicate' ? 'red' : 'green' }, 5);
+		} catch (e) {
+			this.$detail.find('.eai-invno-ok').prop('disabled', false).text(__('Confirm'));
+			this.reload_if_stale(e);
+		} finally { this.busy = false; }
 	}
 
 	async confirm_rate() {

@@ -36,6 +36,18 @@ LINE_SCHEMA = {
     },
 }
 
+DOC_IN_FILE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["invoice_no", "grand_total", "invoice_date", "copy_label"],
+    "properties": {
+        "invoice_no": _nullable("string"),
+        "grand_total": _nullable("number"),
+        "invoice_date": _nullable("string"),
+        "copy_label": _nullable("string"),
+    },
+}
+
 SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -43,7 +55,7 @@ SCHEMA = {
         "is_supplier_document", "multiple_documents", "doc_type", "supplier_name", "supplier_nif",
         "customer_name", "customer_nif", "invoice_no", "invoice_date", "currency", "lines",
         "net_total", "iva_total", "withholding_amount", "grand_total", "global_discount",
-        "unreadable_fields", "notes",
+        "unreadable_fields", "notes", "documents_in_file",
     ],
     "properties": {
         "is_supplier_document": {"type": "boolean"},
@@ -64,6 +76,7 @@ SCHEMA = {
         "global_discount": _nullable("number"),
         "unreadable_fields": {"type": "array", "items": {"type": "string"}},
         "notes": {"type": "string"},
+        "documents_in_file": {"type": "array", "items": DOC_IN_FILE_SCHEMA},
     },
 }
 
@@ -83,7 +96,8 @@ What to return:
 - net_total = total without IVA ("Total Ilíquido", "Base tributável", "Total s/ IVA"), iva_total = total IVA, grand_total = the document total ("Total", "Total a pagar") as printed.
 - global_discount = a discount printed on the document total rather than on a line ("Desconto global", "Desconto financeiro"), as a positive amount without IVA; null when there is none. Keep the lines as printed, before that discount.
 - is_supplier_document is false when the file is not an invoice or receipt from a supplier. A proforma ("Factura Proforma"), a quote ("Orçamento", "Cotação"), an order or a delivery note is NOT a supplier document: return false and doc_type Other.
-- multiple_documents is true when the file holds more than one invoice; then read only the first.
+- documents_in_file lists every invoice or receipt in the file, in order, one entry per document, INCLUDING printed copies of the same invoice (marked Original, Duplicado, Triplicado, 2ª Via, Cópia): its invoice_no, grand_total, invoice_date and copy_label (the copy mark as printed, or null). A file with one invoice has one entry.
+- multiple_documents is true only when the file holds more than one DIFFERENT invoice; copies of the same invoice do not count. The other fields describe the first invoice, unless the request names the one to read.
 - When a value cannot be read with confidence, return null and name the field in unreadable_fields. Never guess a NIF, an invoice number or an amount.
 - notes: one short sentence about anything unusual (handwritten, partly cut off, foreign supplier, credit note), or an empty string."""
 

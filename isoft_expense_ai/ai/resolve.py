@@ -51,6 +51,7 @@ def apply_extraction(doc, data):
     doc.supplier_name_read = (data.get("supplier_name") or "").strip()[:140]
     doc.supplier_nif = norm_nif(data.get("supplier_nif")) or None
     doc.invoice_no = re.sub(r"\s+", " ", (data.get("invoice_no") or "")).strip() or None
+    doc.invoice_no_unclear = 1 if invoice_no_unclear(doc.invoice_no, data.get("unreadable_fields")) else 0
     doc.doc_type = data.get("doc_type") if data.get("doc_type") in ("FT", "FR", "FS", "NC", "ND", "VD", "Recibo", "Other") else "Other"
 
     doc.invoice_date = None
@@ -101,7 +102,7 @@ def apply_extraction(doc, data):
     if not data.get("is_supplier_document"):
         warnings.append("This does not look like a supplier invoice or receipt.")
     if data.get("multiple_documents"):
-        warnings.append("The file holds more than one document; only the first was read. Upload the others separately.")
+        warnings.append("The file holds more than one invoice; only the first was read. Upload the others separately.")
     if doc.doc_type == "NC":
         warnings.append("This is a credit note. Book it by hand as a return against the original invoice.")
     unreadable = [f for f in (data.get("unreadable_fields") or []) if f]
@@ -110,6 +111,56 @@ def apply_extraction(doc, data):
     if data.get("notes"):
         warnings.append("Note from the reading: %s" % data["notes"])
     return warnings
+
+
+def invoice_no_unclear(invoice_no, unreadable=None):
+    """True when the number was not read, the AI was unsure of it, or it looks cut
+    off ("FT /4", "FR 2026/", no digit at all): a person types it before booking."""
+    if not invoice_no or "invoice_no" in (unreadable or []):
+        return True
+    no = invoice_no.upper().strip()
+    if not re.search(r"\d", no) or re.search(r"[?*_]", no) or re.search(r"[/\-.]$", no):
+        return True
+    return bool(re.match(r"^[A-Z]{1,3}\s*/", no))  # type code, then the slash: the series is missing
+
+
+def distinct_documents(data):
+    """The different invoices in a file: copies (Original, Duplicado, 2a via) of one
+    invoice are one entry. Two entries are the same invoice when their numbers
+    match, or, when a number is missing, when their totals match."""
+    groups = []
+    for d in data.get("documents_in_file") or []:
+        ref = norm_ref(d.get("invoice_no"))
+        total = flt(d.get("grand_total"))
+        for g in groups:
+            if ref and g["ref"]:
+                same = ref == g["ref"]
+            else:
+                same = bool(total) and abs(total - g["grand_total"]) <= tolerance(total)
+            if same:
+                g["copies"] += 1
+                if d.get("copy_label"):
+                    g["labels"].append(d["copy_label"])
+                g["ref"] = g["ref"] or ref
+                g["invoice_no"] = g["invoice_no"] or d.get("invoice_no")
+                break
+        else:
+            groups.append({"ref": ref, "invoice_no": d.get("invoice_no"), "grand_total": total,
+                           "invoice_date": d.get("invoice_date"), "copies": 1,
+                           "labels": [d["copy_label"]] if d.get("copy_label") else []})
+    return groups
+
+
+def file_family(doc):
+    """Documents split from the same file as this one (different invoices sharing
+    the PDF): never each other's duplicates."""
+    root = doc.get("source_document") or doc.name
+    if not root:
+        return set()
+    names = set(frappe.get_all("Expense Document", filters={"source_document": root}, pluck="name"))
+    names.add(root)
+    names.discard(doc.name)
+    return names
 
 
 def suggested_rate(currency, company_currency):
@@ -296,8 +347,11 @@ def find_duplicates(doc):
     duplicate = False
 
     if doc.file_hash:
-        same = frappe.db.get_value("Expense Document",
-                                   {"file_hash": doc.file_hash, "name": ("!=", doc.name)}, "name")
+        family = file_family(doc)
+        same = [n for n in frappe.get_all("Expense Document", filters={"file_hash": doc.file_hash,
+                                                                       "name": ("!=", doc.name)}, pluck="name")
+                if n not in family]
+        same = same[0] if same else None
         if same:
             duplicate = True
             warnings.append("The same file was already uploaded as %s." % same)
@@ -430,30 +484,23 @@ def check_amounts(doc, customer_nif, customer_name=None):
         if l.iva_rate is not None and flt(l.iva_rate) not in VALID_IVA_RATES:
             warnings.append("Line %s has an unusual IVA rate (%s%%)." % (l.idx, flt(l.iva_rate)))
 
-    # Deductible IVA needs a proper tax invoice addressed to this company.
-    reasons = []
+    # IVA printed on the document is deducted (accounts marked "IVA never
+    # deductible", such as Copa, keep it in the cost: see draft._line_amounts).
+    # An invoice clearly addressed to another company's NIF is only flagged.
+    doc.is_valid_tax_invoice = 1
     company_nif = norm_nif(frappe.get_cached_value("Company", doc.company, "tax_id"))
-    if doc.doc_type not in TAX_INVOICE_TYPES:
-        reasons.append("the document type is %s" % (doc.doc_type or "unknown"))
-    if not doc.supplier_nif:
-        reasons.append("the supplier NIF was not read")
-    if not doc.invoice_no:
-        reasons.append("the invoice number was not read")
     read_nif = norm_nif(customer_nif)
-    if company_nif and read_nif != company_nif:
+    if company_nif and read_nif and read_nif != company_nif:
         if _is_company_misread(doc.company, company_nif, read_nif, customer_name):
             warnings.append("The customer NIF was read as %s; it was taken as %s's NIF %s because the customer "
                             "name is the company's and the digits are almost the same. Check it on the document."
                             % (read_nif, doc.company, company_nif))
         else:
-            reasons.append("it is not addressed to this company's NIF %s (reads %s)"
-                           % (company_nif, read_nif or "none"))
-    doc.is_valid_tax_invoice = 0 if reasons else 1
-    if reasons and flt(doc.iva_total):
-        warnings.append("IVA of %s treated as NOT deductible because %s. Tick 'Valid tax invoice' if that is wrong."
-                        % (fmt(doc.iva_total), "; ".join(reasons)))
-    if not doc.invoice_no:
-        warnings.append("The invoice number could not be read.")
+            warnings.append("The invoice is addressed to NIF %s, not %s's NIF %s. Check that it is the company's."
+                            % (read_nif, doc.company, company_nif))
+    if doc.invoice_no_unclear:
+        warnings.append("The invoice number is not clear: type it as printed on the document."
+                        if doc.invoice_no else "The invoice number could not be read: type it as printed on the document.")
     if not doc.invoice_date:
         warnings.append("The invoice date could not be read.")
     return warnings
@@ -471,8 +518,8 @@ def auto_draft_blockers(doc, data):
     lines_net = sum(flt(l.net_amount) for l in doc.lines)
     if doc.net_total and abs(lines_net - doc.net_total) > tolerance(doc.net_total):
         out.append("the lines do not add up to the net total")
-    if not doc.invoice_no:
-        out.append("the invoice number could not be read, so duplicates cannot be checked")
+    if doc.invoice_no_unclear or not doc.invoice_no:
+        out.append("the invoice number has to be typed first (it was not read clearly)")
     if not doc.grand_total:
         out.append("the total could not be read")
     else:
