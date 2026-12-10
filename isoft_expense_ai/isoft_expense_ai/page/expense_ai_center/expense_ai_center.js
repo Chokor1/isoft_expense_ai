@@ -5,6 +5,7 @@
 const EAI = 'isoft_expense_ai.center.';
 const ROUTE = 'expense-ai-center';
 const UPLOAD_EXT = ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
+const UNCLEAR = 'The photo is not clear enough';
 
 const STATUS = {
 	'Queued': { label: __('Waiting'), tone: 'muted', icon: 'fa-clock' },
@@ -58,6 +59,90 @@ function amount(v) { return format_number(num(v), null, 2); }
 function when(v) { return v ? frappe.datetime.comment_when(v) : ''; }
 function fdate(v) { return v ? frappe.datetime.str_to_user(v) : ''; }
 function short_acc(a) { return (a || '').replace(/ - [A-Z0-9]{1,8}$/, ''); }
+/** An exchange rate with only the decimals it needs (912, 1 185,5), never more than 4. */
+function fmt_rate(v) {
+	v = num(v);
+	let d = 0;
+	while (d < 4 && Math.abs(v * 10 ** d - Math.round(v * 10 ** d)) > 1e-6) d++;
+	return format_number(v, null, d);
+}
+function is_phone() { return window.matchMedia('(max-width: 760px)').matches; }
+
+// ---------------------------------------------------------------- photo check
+// A photo is read only if it is sharp, lit and big enough; otherwise the person
+// takes it again. Sharpness = spread of the Laplacian in the busiest 64 px tiles
+// (the text) minus the flattest tiles (paper noise), on a 1000 px copy. Measured
+// on 40 ITEC scans: sharp ≥ 715 even darkened with noise; 1 px blur ≤ 189; 2 px ≤ 23.
+const PHOTO = { min_side: 700, sharp: 80, dark: 70, flat: 8, max_side: 2400, quality: 0.85 };
+
+function load_image(file) {
+	return new Promise((resolve, reject) => {
+		const url = URL.createObjectURL(file);
+		const img = new Image();
+		img.onload = () => resolve({ img, url });
+		img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('not an image')); };
+		img.src = url;
+	});
+}
+
+function photo_quality(img) {
+	const w0 = img.naturalWidth, h0 = img.naturalHeight;
+	const s = Math.min(1, 1000 / Math.max(w0, h0));
+	const w = Math.max(1, Math.round(w0 * s)), h = Math.max(1, Math.round(h0 * s));
+	const c = document.createElement('canvas');
+	c.width = w; c.height = h;
+	const ctx = c.getContext('2d', { willReadFrequently: true });
+	ctx.drawImage(img, 0, 0, w, h);
+	const px = ctx.getImageData(0, 0, w, h).data;
+	const g = new Float32Array(w * h);
+	let sum = 0, sum2 = 0;
+	for (let i = 0, j = 0; i < g.length; i++, j += 4) {
+		const v = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
+		g[i] = v; sum += v; sum2 += v * v;
+	}
+	const mean = sum / g.length, std = Math.sqrt(Math.max(0, sum2 / g.length - mean * mean));
+	const T = 64, tiles = [];
+	for (let ty = 1; ty + T < h - 1; ty += T) {
+		for (let tx = 1; tx + T < w - 1; tx += T) {
+			let a = 0, b = 0;
+			for (let y = ty; y < ty + T; y++) {
+				const r = y * w;
+				for (let x = tx; x < tx + T; x++) {
+					const i = r + x;
+					const l = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w];
+					a += l; b += l * l;
+				}
+			}
+			const n = T * T;
+			tiles.push(b / n - (a / n) * (a / n));
+		}
+	}
+	tiles.sort((x, y) => x - y);
+	const pct = (p) => tiles.length ? tiles[Math.min(tiles.length - 1, Math.floor(p * (tiles.length - 1)))] : 0;
+	const sharpness = Math.round(pct(0.9) - pct(0.1));
+	const problems = [];
+	if (Math.min(w0, h0) < PHOTO.min_side) problems.push(__('it is too small ({0} × {1} pixels)', [w0, h0]));
+	if (mean < PHOTO.dark) problems.push(__('it is too dark'));
+	if (std < PHOTO.flat) problems.push(__('almost nothing is visible on it'));
+	else if (sharpness < PHOTO.sharp) problems.push(__('it is blurred'));
+	return { ok: !problems.length, problems, sharpness, mean: Math.round(mean) };
+}
+
+/** The photo as a JPEG of at most 2400 px, upright (EXIF orientation applied). */
+function compress_photo(img, name) {
+	const w0 = img.naturalWidth, h0 = img.naturalHeight;
+	const s = Math.min(1, PHOTO.max_side / Math.max(w0, h0));
+	const c = document.createElement('canvas');
+	c.width = Math.round(w0 * s); c.height = Math.round(h0 * s);
+	c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+	return new Promise((resolve) => c.toBlob((blob) => resolve(blob
+		? new File([blob], name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' }) : null), 'image/jpeg', PHOTO.quality));
+}
+
+function photo_name() {
+	const d = new Date(), p = (n) => String(n).padStart(2, '0');
+	return `photo-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.jpg`;
+}
 
 function api(method, args, opts) {
 	opts = opts || {};
@@ -137,9 +222,11 @@ class ExpenseAICenter {
 				<header class="eai-top"></header>
 				<div class="eai-body"></div>
 			</main>
+			<div class="eai-sb-backdrop"></div>
 			<div class="eai-drop"><div class="eai-drop-card"><i class="fa-solid fa-file-arrow-up"></i>
 				<b>${__('Drop to read')}</b><span>${__('PDF or photo of a supplier invoice; several at once is fine')}</span></div></div>
-			<input type="file" class="eai-file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/*" hidden>
+			<input type="file" class="eai-file" multiple accept=".pdf,application/pdf" hidden>
+			<input type="file" class="eai-camera" accept="image/*" capture="environment" hidden>
 		</div>`).appendTo($(this.wrapper).find('.layout-main-section'));
 		this.$top = this.$root.find('.eai-top');
 		this.$body = this.$root.find('.eai-body');
@@ -148,8 +235,17 @@ class ExpenseAICenter {
 
 	bind_global() {
 		const me = this;
-		this.$root.on('click', '.eai-nav-link[data-view]', function () { me.set_view($(this).attr('data-view')); });
-		this.$root.on('click', '.eai-nav-link[data-go]', function () { frappe.set_route($(this).attr('data-go')); });
+		this.$root.on('click', '.eai-nav-link[data-view]', function () { me.toggle_menu(false); me.set_view($(this).attr('data-view')); });
+		this.$root.on('click', '.eai-nav-link[data-go]', function () { me.toggle_menu(false); frappe.set_route($(this).attr('data-go')); });
+		this.$root.on('click', '.eai-menu-btn', () => this.toggle_menu(true));
+		this.$root.on('click', '.eai-sb-backdrop', () => this.toggle_menu(false));
+		this.$root.on('click', '.eai-upload', () => this.pick_files());
+		this.$root.on('click', '.eai-photo', () => this.take_photo());
+		this.$root.find('.eai-camera').on('change', (e) => {
+			const f = e.target.files && e.target.files[0];
+			e.target.value = '';
+			if (f) this.upload_files([f], true);
+		});
 		this.$root.on('click', '#eai-collapse', () => this.apply_collapsed(!$('body').hasClass('eai-sb-collapsed'), true));
 		this.$root.on('change', '.eai-company-select', (e) => {
 			this.company = e.target.value;
@@ -221,13 +317,31 @@ class ExpenseAICenter {
 		this.render_detail();
 	}
 
+	/** Phone: the sidebar slides in over the page. */
+	toggle_menu(on) { $('body').toggleClass('eai-sb-open', !!on); }
+
+	/** The buttons at the right of every top bar. */
+	html_add_buttons() {
+		return `<button class="eai-btn eai-photo" title="${__('Take a photo of an invoice')}"><i class="fa-solid fa-camera"></i><span class="lbl">${__('Take photo')}</span></button>
+			<button class="eai-btn primary eai-upload" title="${__('Upload PDF invoices')}"><i class="fa-solid fa-arrow-up-from-bracket"></i><span class="lbl">${__('Upload PDF')}</span></button>`;
+	}
+
+	html_menu_button() {
+		return `<button class="eai-btn icon ghost eai-menu-btn" title="${__('Menu')}" aria-label="${__('Menu')}"><i class="fa-solid fa-bars"></i></button>`;
+	}
+
+	take_photo(retake_of) {
+		this.retake_of = retake_of || null;
+		this.$root.find('.eai-camera').trigger('click');
+	}
+
 	is_here() { return (frappe.get_route_str() || '').split('/')[0] === ROUTE; }
 
 	sync_chrome() {
 		const here = this.is_here();
 		$('body').toggleClass('eai-page', here);
 		if (here) this.apply_collapsed(localStorage.getItem('eai_sb_collapsed') === '1');
-		else $('body').removeClass('eai-sb-collapsed');
+		else $('body').removeClass('eai-sb-collapsed eai-doc-open eai-sb-open');
 	}
 
 	on_show() {
@@ -278,14 +392,13 @@ class ExpenseAICenter {
 		if (this.view === 'rules') return this.render_rules();
 		const v = VIEWS.find(x => x.key === this.view) || VIEWS[0];
 		this.$top.html(`
-			<h1>${esc(v.title)}</h1><span class="eai-sub eai-view-sub">${esc(v.sub)}</span>
+			${this.html_menu_button()}<h1>${esc(v.title)}</h1><span class="eai-sub eai-view-sub">${esc(v.sub)}</span>
 			<span class="eai-top-gap"></span>
 			<label class="eai-search"><i class="fa-solid fa-magnifying-glass"></i>
 				<input type="search" placeholder="${__('Supplier, invoice no., NIF, notes')}" value="${esc(this.search)}" aria-label="${__('Search')}">
 				<kbd>/</kbd></label>
 			<button class="eai-btn icon ghost eai-refresh" title="${__('Refresh')}"><i class="fa-solid fa-rotate-right"></i></button>
-			<button class="eai-btn primary eai-upload"><i class="fa-solid fa-arrow-up-from-bracket"></i>${__('Upload invoices')}</button>`);
-		this.$top.find('.eai-upload').on('click', () => this.pick_files());
+			${this.html_add_buttons()}`);
 		this.$top.find('.eai-refresh').on('click', () => { this.refresh_list(true); this.current && this.load_doc(this.current, true); });
 		let t;
 		this.$top.find('.eai-search input').on('input', (e) => {
@@ -346,7 +459,8 @@ class ExpenseAICenter {
 			const filtered = this.search;
 			this.$list.html(`<div class="eai-list-empty"><i class="fa-solid ${filtered ? 'fa-magnifying-glass' : 'fa-inbox'}"></i>
 				${filtered ? __('Nothing matches “{0}”.', [esc(this.search)]) : this.view === 'inbox'
-					? __('Nothing waiting. Drop invoices anywhere on this page.') : __('Nothing here.')}</div>`);
+					? __('Nothing waiting. Take a photo of an invoice, or upload or drop a PDF.') : __('Nothing here.')}
+				${!filtered && this.view === 'inbox' ? `<div class="eai-list-empty-actions">${this.html_add_buttons()}</div>` : ''}</div>`);
 			return;
 		}
 		const html = this.rows.map(r => {
@@ -396,26 +510,74 @@ class ExpenseAICenter {
 	}
 
 	// ---------------------------------------------------------------- upload
-	upload_files(files) {
+	async upload_files(files, from_camera) {
 		files = Array.from(files || []);
 		if (!files.length) return;
 		if (this.view === 'insights' || this.view === 'rules') { this.view = 'inbox'; this.render_view(); }
 		const max = (this.boot && this.boot.max_file_mb || 20) * 1024 * 1024;
-		for (const file of files) {
+		for (let file of files) {
 			const ext = (file.name.split('.').pop() || '').toLowerCase();
-			if (!UPLOAD_EXT.includes(ext)) {
-				frappe.show_alert({ message: __('{0}: only PDF and images (JPG, PNG, WEBP) can be read.', [esc(file.name)]), indicator: 'red' }, 6);
+			const image = (file.type || '').startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'].includes(ext);
+			if (!image && !UPLOAD_EXT.includes(ext)) {
+				frappe.show_alert({ message: __('{0}: only PDF files and photos can be read.', [esc(file.name)]), indicator: 'red' }, 6);
 				continue;
+			}
+			if (image) {
+				// Every photo is checked before it is sent: a blurred or dark one is taken again.
+				file = await this.checked_photo(file, from_camera);
+				if (!file) continue;
 			}
 			if (file.size > max) {
 				frappe.show_alert({ message: __('{0} is larger than {1} MB.', [esc(file.name), this.boot.max_file_mb]), indicator: 'red' }, 6);
 				continue;
 			}
-			const u = { id: frappe.utils.get_random(8), file, kind: ext === 'pdf' ? 'pdf' : 'image', pct: 0 };
+			const u = { id: frappe.utils.get_random(8), file, kind: image ? 'image' : 'pdf', pct: 0, replaces: image ? this.retake_of : null };
+			if (image) this.retake_of = null;
 			this.uploads.unshift(u);
 			this.send_file(u);
 		}
 		this.render_list();
+	}
+
+	/** The photo ready to send (upright, compressed), or null when it must be taken again. */
+	async checked_photo(file, from_camera) {
+		let loaded;
+		try { loaded = await load_image(file); } catch (e) {
+			frappe.show_alert({ message: __('{0} could not be opened as a photo. Take it again, or save it as JPG.', [esc(file.name)]), indicator: 'red' }, 7);
+			return null;
+		}
+		try {
+			const q = photo_quality(loaded.img);
+			if (!q.ok) {
+				this.photo_rejected(q, file.name, from_camera);
+				return null;
+			}
+			const name = from_camera || /^image\.(jpe?g|png)$/i.test(file.name) ? photo_name() : file.name;
+			return (await compress_photo(loaded.img, name)) || file;
+		} finally {
+			URL.revokeObjectURL(loaded.url);
+		}
+	}
+
+	photo_rejected(q, name, from_camera) {
+		const retake = this.retake_of;
+		const dlg = new frappe.ui.Dialog({
+			title: __('Take the photo again'),
+			fields: [{ fieldtype: 'HTML', fieldname: 'm', options: `<div class="eai-retake">
+				<p><b>${__('This photo cannot be read: {0}.', [q.problems.join(__(' and '))])}</b></p>
+				<ul>
+					<li>${__('Lay the invoice flat on a dark table, in good light, without shadows or flash glare.')}</li>
+					<li>${__('Hold the phone straight above it, so the invoice fills the screen.')}</li>
+					<li>${__('Tap the screen to focus and hold still while the photo is taken.')}</li>
+				</ul>
+				<p class="text-muted small">${esc(name)} · ${__('sharpness {0} (needs {1})', [q.sharpness, PHOTO.sharp])}</p></div>`,
+			}],
+			primary_action_label: __('Take photo again'),
+			primary_action: () => { dlg.hide(); this.take_photo(retake); },
+			secondary_action_label: __('Cancel'),
+			secondary_action: () => { dlg.hide(); this.retake_of = null; },
+		});
+		dlg.show();
 	}
 
 	send_file(u) {
@@ -449,6 +611,11 @@ class ExpenseAICenter {
 				const name = await api('upload', { file_url: url, company: this.company });
 				u.done = true;
 				frappe.show_alert({ message: __('{0} uploaded — the AI is reading it.', [esc(u.file.name)]), indicator: 'blue' }, 4);
+				if (u.replaces) {
+					// The new photo replaces one the AI could not read.
+					try { await api('delete_document', { name: u.replaces }); } catch (e) { /* kept; shown by frappe */ }
+					if (this.current === u.replaces) { this.current = null; this.doc = null; }
+				}
 				await this.refresh_list();
 				if (!this.current || !this.doc || this.uploads.every(x => x.done)) this.select(name);
 			} catch (e) { fail(__('Could not start reading')); }
@@ -473,6 +640,7 @@ class ExpenseAICenter {
 	}
 
 	render_detail_loading() {
+		$('body').toggleClass('eai-doc-open', !!(this.current && this.is_here()));
 		this.$detail.html(`<div class="eai-viewer"><div class="eai-viewer-bar"></div><div class="eai-viewer-stage"><div class="eai-skel" style="width:80%;height:70%"></div></div></div>
 			<div class="eai-panel"><div class="eai-head"><div class="eai-skel" style="height:18px;width:60%"></div>
 			<div class="eai-skel" style="height:11px;width:40%;margin-top:10px"></div></div>
@@ -482,18 +650,16 @@ class ExpenseAICenter {
 	render_detail() {
 		if (!this.$detail) return;
 		const d = this.doc;
+		$('body').toggleClass('eai-doc-open', !!(this.current && this.is_here()));
 		if (!this.current || !d || d.name !== this.current) {
 			if (!this.rows.length && this.view === 'inbox' && !this.search) {
-				this.$detail.html(`<div class="eai-welcome"><div class="eai-welcome-card" role="button" tabindex="0">
+				this.$detail.html(`<div class="eai-welcome"><div class="eai-welcome-card">
 					<i class="fa-solid fa-file-arrow-up"></i>
-					<h2>${__('Drop supplier invoices here')}</h2>
-					<p>${__('PDF or a photo. The AI reads it, finds the supplier, picks the expense accounts and prepares the journal entry. Nothing is booked until you approve it.')}</p>
-					<span class="eai-btn primary"><i class="fa-solid fa-arrow-up-from-bracket"></i>${__('Choose files')}</span>
-					<div class="eai-steps"><span><i class="fa-solid fa-upload"></i>${__('Upload')}</span><span><i class="fa-solid fa-eye"></i>${__('Check')}</span><span><i class="fa-solid fa-check"></i>${__('Approve')}</span></div>
+					<h2>${__('Add supplier invoices')}</h2>
+					<p>${__('Take a photo or upload the PDF. The AI reads it, finds the supplier, picks the expense accounts and prepares the journal entry. Nothing is booked until you approve it.')}</p>
+					<div class="eai-welcome-actions">${this.html_add_buttons()}</div>
+					<div class="eai-steps"><span><i class="fa-solid fa-camera"></i>${__('Photo or PDF')}</span><span><i class="fa-solid fa-eye"></i>${__('Check')}</span><span><i class="fa-solid fa-check"></i>${__('Approve')}</span></div>
 				</div></div>`);
-				this.$detail.find('.eai-welcome-card').on('click keydown', (e) => {
-					if (e.type === 'click' || e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.pick_files(); }
-				});
 			} else {
 				this.$detail.html(`<div class="eai-detail-empty"><div><i class="fa-regular fa-hand-pointer"></i>${__('Select a document on the left.')}</div></div>`);
 			}
@@ -512,7 +678,8 @@ class ExpenseAICenter {
 					<a class="eai-btn sm icon ghost" href="${esc(d.file)}" target="_blank" rel="noopener" title="${__('Open in a new tab')}"><i class="fa-solid fa-up-right-from-square"></i></a>
 				</div>
 				<div class="eai-viewer-stage ${d.kind}">${d.kind === 'pdf'
-					? `<iframe title="${__('Invoice')}" src="${esc(d.file)}#view=FitH&toolbar=1"></iframe>`
+					? `<iframe title="${__('Invoice')}" src="${esc(d.file)}#view=FitH&toolbar=1"></iframe>
+						<a class="eai-btn eai-pdf-open" href="${esc(d.file)}" target="_blank" rel="noopener"><i class="fa-solid fa-file-pdf"></i>${__('Open the PDF')}</a>`
 					: `<img alt="${__('Invoice')}" src="${esc(d.file)}">`}</div>
 			</div>
 			<div class="eai-panel">
@@ -528,7 +695,7 @@ class ExpenseAICenter {
 								</div>
 							</div>
 							<div class="eai-head-total">${d.grand_total ? `<b>${esc(money(d.grand_total, cur))}</b><span>${__('Total')}</span>` : ''}</div>
-							<button class="eai-btn sm icon ghost eai-close" title="${__('Close (Esc)')}" aria-label="${__('Close')}"><i class="fa-solid fa-xmark"></i></button>
+							<button class="eai-btn sm icon ghost eai-close" title="${__('Close (Esc)')}" aria-label="${__('Close')}"><i class="fa-solid fa-xmark eai-dt"></i><i class="fa-solid fa-arrow-left eai-ph"></i></button>
 						</div>
 					</div>
 					${this.html_alerts(d)}
@@ -565,6 +732,11 @@ class ExpenseAICenter {
 				<ul>${d.duplicates.warn.map(x => `<li>${esc(x.message)}${link(x)}</li>`).join('')}</ul>
 				${__('Approving will ask you to confirm.')}</div></div>`);
 		}
+		if (d.kind === 'image' && d.status !== 'Submitted' && (d.warnings || []).some(w => w.startsWith(UNCLEAR))) {
+			out.push(`<div class="eai-alert warn"><i class="fa-solid fa-camera"></i><div><b>${__('The photo is not clear enough')}</b>
+				${__('The AI could not read the main details. Take a new photo; this one is then deleted.')}
+				<div style="margin-top:8px"><button class="eai-btn sm primary eai-retake-btn"><i class="fa-solid fa-camera"></i>${__('Take photo again')}</button></div></div></div>`);
+		}
 		if (d.status === 'Failed' && d.error) {
 			out.push(`<div class="eai-alert bad"><i class="fa-solid fa-triangle-exclamation"></i><div><b>${__('The document could not be read')}</b>${esc(d.error)}</div></div>`);
 		}
@@ -577,7 +749,7 @@ class ExpenseAICenter {
 
 	/** Read only: what will be booked. Changes are made in the Journal Entry form. */
 	html_body(d, cur, read_name) {
-		const checks = d.status === 'Submitted' ? [] : (d.warnings || []);
+		const checks = d.status === 'Submitted' ? [] : (d.warnings || []).filter(w => !w.startsWith(UNCLEAR));
 		const e = d.entry || {};
 		const posting = e.posting_date || d.posting_date;
 		const ref = d.invoice_no || (e.reference && e.reference !== d.name ? e.reference : '');
@@ -603,8 +775,36 @@ class ExpenseAICenter {
 		</div>`;
 	}
 
+	html_rate(d, e) {
+		const r = d.rate;
+		if (!r) return '';
+		const ask = (!r.confirmed && !d.reference) || this.rate_edit === d.name;
+		if (!ask) {
+			return `<div class="eai-rate-line"><i class="fa-solid fa-money-bill-transfer"></i>
+				<span>${__('1 {0} = {1} {2}', [esc(r.currency), esc(fmt_rate(r.rate)), esc(r.company_currency)])}</span>
+				${r.can_change ? `<button class="eai-link eai-rate-change">${__('Change')}</button>` : ''}</div>`;
+		}
+		const total = num(d.grand_total);
+		return `<div class="eai-rate">
+			<div class="eai-rate-q"><i class="fa-solid fa-money-bill-transfer"></i><div><b>${__('Invoice in {0}: confirm the exchange rate', [esc(r.currency)])}</b>
+				${__('The entry is built in {0} once you confirm how many {0} were paid for 1 {1}.', [esc(r.company_currency), esc(r.currency)])}</div></div>
+			<div class="eai-rate-row">
+				<label for="eai-rate-in">1 ${esc(r.currency)} =</label>
+				<input id="eai-rate-in" class="eai-rate-input" type="text" inputmode="decimal" autocomplete="off" value="${esc(fmt_rate(r.rate))}">
+				<span>${esc(r.company_currency)}</span>
+				<button class="eai-btn sm primary eai-rate-ok">${__('Confirm rate')}</button>
+				${r.confirmed ? `<button class="eai-btn sm ghost eai-rate-cancel">${__('Cancel')}</button>` : ''}
+			</div>
+			<div class="eai-rate-hint" data-total="${total}" data-cur="${esc(r.company_currency)}">${r.rate
+				? __('Suggested: the last rate used. Change it to the rate the bank applied.')
+				: __('No earlier rate on file: type the rate the bank applied.')}</div>
+		</div>`;
+	}
+
 	html_entry(e, d) {
-		if (!e || (!e.rows && !e.problem)) return `<div class="eai-empty-note">${__('Shown once the document is read.')}</div>`;
+		const rate = this.html_rate(d, e);
+		if (e && e.needs_rate) return rate;
+		if (!e || (!e.rows && !e.problem)) return rate + `<div class="eai-empty-note">${__('Shown once the document is read.')}</div>`;
 		if (e.target && e.target !== 'Journal Entry' && !d.reference) {
 			return `<div class="eai-empty-note">${__('A {0} will be created from these lines.', [__(e.target)])}</div>`;
 		}
@@ -615,7 +815,7 @@ class ExpenseAICenter {
 				${r.party && !(r.account || '').toLowerCase().includes(r.party.toLowerCase()) ? `<span class="rem">${esc(r.party)}</span>` : ''}</td>
 			<td class="num">${num(r.debit) ? esc(amount(r.debit)) : ''}</td>
 			<td class="num">${num(r.credit) ? esc(amount(r.credit)) : ''}</td></tr>`).join('');
-		return `${e.problem ? `<div class="eai-alert warn" style="margin:0 0 10px"><i class="fa-solid fa-circle-exclamation"></i><div>${esc(e.problem)}
+		return `${rate}${e.problem ? `<div class="eai-alert warn" style="margin:0 0 10px"><i class="fa-solid fa-circle-exclamation"></i><div>${esc(e.problem)}
 				${d.can.manual ? `<br>${__('Use Open journal entry to complete it in the form.')}` : ''}</div></div>` : ''}
 			${rows ? `<div class="eai-je-box">
 			<table class="eai-je"><thead><tr><th>${__('Account')}</th><th class="num">${__('Debit')} (${esc(cur)})</th><th class="num">${__('Credit')} (${esc(cur)})</th></tr></thead>
@@ -639,7 +839,7 @@ class ExpenseAICenter {
 		const can_approve = can.approve && !blocked && !(['Queued', 'Reading', 'Failed'].includes(d.status));
 		return `<div class="eai-actions">
 			<button class="eai-btn approve eai-approve" ${can_approve ? '' : 'disabled'} title="${esc(why)}"><i class="fa-solid fa-check"></i>${__('Approve & submit')}</button>
-			<button class="eai-btn eai-open-entry" ${can.manual && !blocked ? '' : 'disabled'} title="${d.reference ? esc(d.reference.name) + ': ' : ''}${__('Edit and submit it in the Journal Entry form. Submitting it there closes this document.')}"><i class="fa-solid fa-arrow-up-right-from-square"></i>${__('Open journal entry')}</button>
+			<button class="eai-btn eai-open-entry" ${can.manual && !blocked ? '' : 'disabled'} title="${d.reference ? esc(d.reference.name) + ': ' : ''}${__('Edit and submit it in the Journal Entry form. Submitting it there closes this document.')}"><i class="fa-solid fa-arrow-up-right-from-square"></i><span class="lbl">${__('Open journal entry')}</span></button>
 			<span class="grow"></span>
 			${why && !can_approve ? `<span class="why" title="${esc(why)}">${esc(why).slice(0, 60)}</span>` : ''}
 			<div class="eai-menu-wrap">
@@ -681,6 +881,16 @@ class ExpenseAICenter {
 		$d.find('.eai-approve').on('click', () => this.approve());
 		$d.find('.eai-open-entry').on('click', () => this.open_entry());
 		$d.find('.eai-close').on('click', () => this.close_doc());
+		$d.find('.eai-retake-btn').on('click', () => this.take_photo(d.name));
+		$d.find('.eai-rate-change').on('click', () => { this.rate_edit = d.name; this.render_detail(); $d.find('.eai-rate-input').focus().select(); });
+		$d.find('.eai-rate-cancel').on('click', () => { this.rate_edit = null; this.render_detail(); });
+		const $rate = $d.find('.eai-rate-input');
+		const rate_hint = () => {
+			const $h = $d.find('.eai-rate-hint'), v = num($rate.val()), t = num($h.attr('data-total'));
+			if (v > 0 && t) $h.text(__('This invoice: {0} {1}', [format_number(t * v, null, 2), $h.attr('data-cur')]));
+		};
+		$rate.on('input', rate_hint).on('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); this.confirm_rate(); } });
+		$d.find('.eai-rate-ok').on('click', () => this.confirm_rate());
 		const $menu = $d.find('.eai-menu');
 		$d.find('.eai-more').on('click', (e) => { e.stopPropagation(); $menu.toggleClass('open'); });
 		$(document).off('click.eaimenu').on('click.eaimenu', () => $menu.removeClass('open'));
@@ -745,6 +955,24 @@ class ExpenseAICenter {
 	reload_if_stale(e) {
 		const exc = e && e.exc_type;
 		if (exc === 'TimestampMismatchError') this.load_doc(this.current, true);
+	}
+
+	async confirm_rate() {
+		const d = this.doc;
+		if (!d || this.busy) return;
+		const rate = num(this.$detail.find('.eai-rate-input').val());
+		if (!(rate > 0)) {
+			frappe.show_alert({ message: __('Enter the exchange rate (more than 0).'), indicator: 'orange' });
+			this.$detail.find('.eai-rate-input').focus();
+			return;
+		}
+		this.busy = true;
+		try {
+			this.doc = await api('set_exchange_rate', { name: d.name, rate, modified: d.modified });
+			this.rate_edit = null;
+			this.render_detail();
+			this.refresh_list();
+		} catch (e) { this.reload_if_stale(e); } finally { this.busy = false; }
 	}
 
 	async approve(confirm_warnings) {
@@ -893,11 +1121,10 @@ class ExpenseAICenter {
 
 	// ---------------------------------------------------------------- insights
 	async render_insights() {
-		this.$top.html(`<h1>${__('Insights')}</h1><span class="eai-sub">${__('How well the AI reads, and where it needs help')}</span>
+		this.$top.html(`${this.html_menu_button()}<h1>${__('Insights')}</h1><span class="eai-sub">${__('How well the AI reads, and where it needs help')}</span>
 			<span class="eai-top-gap"></span>
 			<div class="eai-seg">${[30, 90, 365].map(n => `<button data-days="${n}" class="${n === this.insight_days ? 'on' : ''}">${n === 365 ? __('1 year') : __('{0} days', [n])}</button>`).join('')}</div>
-			<button class="eai-btn primary eai-upload"><i class="fa-solid fa-arrow-up-from-bracket"></i>${__('Upload invoices')}</button>`);
-		this.$top.find('.eai-upload').on('click', () => this.pick_files());
+			${this.html_add_buttons()}`);
 		this.$top.find('[data-days]').on('click', (e) => { this.insight_days = +$(e.currentTarget).attr('data-days'); this.render_insights(); });
 		this.$body.html(`<div class="eai-page-scroll"><div class="eai-page-inner"><div class="eai-card"><div class="eai-card-b">
 			<div class="eai-skel" style="height:70px"></div></div></div></div></div>`);
@@ -1015,10 +1242,9 @@ class ExpenseAICenter {
 
 	// ---------------------------------------------------------------- rules
 	async render_rules() {
-		this.$top.html(`<h1>${__('Account rules')}</h1><span class="eai-sub">${__('Always book a supplier, or a word on its lines, to one account — before the AI is asked')}</span>
+		this.$top.html(`${this.html_menu_button()}<h1>${__('Account rules')}</h1><span class="eai-sub">${__('Always book a supplier, or a word on its lines, to one account — before the AI is asked')}</span>
 			<span class="eai-top-gap"></span>
-			<button class="eai-btn primary eai-upload"><i class="fa-solid fa-arrow-up-from-bracket"></i>${__('Upload invoices')}</button>`);
-		this.$top.find('.eai-upload').on('click', () => this.pick_files());
+			${this.html_add_buttons()}`);
 		this.$body.html(`<div class="eai-page-scroll"><div class="eai-page-inner">
 			<div class="eai-card"><div class="eai-card-h"><h3>${__('New rule')}</h3></div><div class="eai-card-b">
 				<div class="eai-rule-add">

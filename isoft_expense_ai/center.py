@@ -12,7 +12,7 @@ from frappe import _
 from frappe.utils import add_days, cint, flt, now_datetime, nowdate
 
 from isoft_expense_ai import api
-from isoft_expense_ai.ai import draft, guard, processing
+from isoft_expense_ai.ai import draft, guard, processing, resolve
 from isoft_expense_ai.ai.settings import get_settings
 
 DOCTYPE = "Expense Document"
@@ -98,6 +98,24 @@ def _cost(model, tokens_in, tokens_out):
 
 def _warnings(text):
     return [w.lstrip("•").strip() for w in (text or "").split("\n") if w.strip()]
+
+
+def _require_rate(doc):
+    if resolve.needs_rate(doc):
+        frappe.throw(_("The invoice is in {0}. Confirm the exchange rate first.").format(doc.currency),
+                     title=_("Exchange rate"))
+
+
+def _rate_info(doc, ref):
+    company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
+    if not doc.currency or doc.currency == company_currency:
+        return None
+    rate = flt(doc.exchange_rate)
+    if not rate and not cint(doc.exchange_rate_confirmed):
+        rate = resolve.suggested_rate(doc.currency, company_currency)
+    return {"currency": doc.currency, "company_currency": company_currency,
+            "rate": rate, "confirmed": cint(doc.exchange_rate_confirmed),
+            "can_change": 0 if ref and (ref.docstatus or ref.edited) else 1}
 
 
 def _companies():
@@ -187,6 +205,7 @@ def get_document(name):
     out["company_currency"] = frappe.get_cached_value("Company", doc.company, "default_currency")
     out["cost"] = _cost(doc.model, doc.input_tokens, doc.output_tokens)
     out["reference"] = ref
+    out["rate"] = _rate_info(doc, ref)
     if ref:
         out["entry"] = _entry_rows(ref)
     elif doc.status not in ("Queued", "Reading", "Failed"):
@@ -239,7 +258,7 @@ def _can(doc, ref, booked_elsewhere=False):
     return {
         "edit": 1 if write and open_ and doc.status not in ("Queued", "Reading") and not (ref and ref.edited) else 0,
         "approve": 1 if write and open_ and doc.status not in ("Queued", "Reading", "Failed") and not submitted
-                   and not booked_elsewhere else 0,
+                   and not booked_elsewhere and (ref or not resolve.needs_rate(doc)) else 0,
         "manual": 1 if write and open_ and doc.status not in ("Queued", "Reading") and not submitted
                   and not booked_elsewhere else 0,
         "delete": 1 if open_ and not submitted and (frappe.has_permission(DOCTYPE, "delete", doc=doc)
@@ -326,6 +345,7 @@ def approve(name, modified=None, notes=None, confirm_warnings=0):
     if ref:
         target = frappe.get_doc(ref.doctype, ref.name)
     else:
+        _require_rate(doc)
         if doc.reference_name:
             doc.db_set({"reference_doctype": None, "reference_name": None})
         # The check above is fresher than the status set when it was read.
@@ -357,6 +377,7 @@ def open_entry(name, modified=None, notes=None, confirm_warnings=0):
         frappe.throw(_("{0} is already submitted.").format(ref.name), title=_("Already approved"))
     if ref:
         return {"doctype": ref.doctype, "name": ref.name}
+    _require_rate(doc)
 
     found = guard.duplicate_check(doc)
     if found["block"]:
@@ -380,6 +401,29 @@ def open_entry(name, modified=None, notes=None, confirm_warnings=0):
 
 
 @frappe.whitelist()
+def set_exchange_rate(name, rate, modified=None):
+    """The accountant confirms (or corrects) the rate of a foreign invoice. An
+    untouched draft built with the old rate is removed so the entry is rebuilt."""
+    doc = _lock(name)
+    _same_version(doc, modified)
+    rate = flt(rate)
+    if rate <= 0:
+        frappe.throw(_("Enter the exchange rate: how many {0} for 1 {1}.").format(
+            frappe.get_cached_value("Company", doc.company, "default_currency"), doc.currency))
+    if doc.status not in OPEN or doc.status in ("Queued", "Reading"):
+        frappe.throw(_("The rate can only be set on a pending document."))
+    had_draft = bool(doc.reference_name)
+    if not _drop_untouched_draft(doc):
+        frappe.throw(_("The draft {0} was edited or submitted: change the rate in the journal entry itself.")
+                     .format(doc.reference_name))
+    values = {"exchange_rate": rate, "exchange_rate_confirmed": 1}
+    if had_draft and doc.status == "Draft Created":
+        values["status"] = "Needs Review"
+    doc.db_set(values)
+    return get_document(name)
+
+
+@frappe.whitelist()
 def make_manual(name, modified=None, notes=None):
     """Hand the booking to the accountant: a linked draft to finish in the
     Journal Entry form. Submitting it closes the document."""
@@ -397,6 +441,7 @@ def make_manual(name, modified=None, notes=None):
     if ref:
         doc.db_set({"status": "Manual", "is_manual": 1})
         return {"doctype": ref.doctype, "name": ref.name}
+    _require_rate(doc)
     if doc.reference_name:
         doc.db_set({"reference_doctype": None, "reference_name": None})
     je = draft.manual_entry(doc)

@@ -26,6 +26,8 @@
   "doc_type",
   "is_valid_tax_invoice",
   "currency",
+  "exchange_rate",
+  "exchange_rate_confirmed",
   "paid_with",
   "cost_center",
   "sb_totals",
@@ -188,6 +190,21 @@
    "fieldtype": "Link",
    "label": "Currency",
    "options": "Currency"
+  },
+  {
+   "fieldname": "exchange_rate",
+   "fieldtype": "Float",
+   "precision": "6",
+   "label": "Exchange rate",
+   "depends_on": "eval:doc.exchange_rate || doc.exchange_rate_confirmed",
+   "description": "Company currency per 1 unit of the invoice currency. Confirmed by the accountant before the entry is built."
+  },
+  {
+   "fieldname": "exchange_rate_confirmed",
+   "fieldtype": "Check",
+   "label": "Exchange rate confirmed",
+   "read_only": 1,
+   "depends_on": "eval:doc.exchange_rate || doc.exchange_rate_confirmed"
   },
   {
    "fieldname": "paid_with",
@@ -391,7 +408,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-08 19:00:00.000000",
+ "modified": "2026-12-10 12:16:38.000000",
  "modified_by": "Administrator",
  "module": "Isoft Expense AI",
  "name": "Expense Document",

@@ -9,7 +9,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, nowdate
 
-from isoft_expense_ai.ai.resolve import norm_text, supplier_history
+from isoft_expense_ai.ai.resolve import needs_rate, norm_text, supplier_history
 from isoft_expense_ai.ai.settings import get_settings
 
 
@@ -56,36 +56,43 @@ def _posting_date(doc, settings):
     return nowdate()
 
 
-def _line_amounts(doc):
-    """Each line's amount to book, adding up to the document's net total (plus
-    the IVA when it is not deductible, which then stays in the cost).
+def _line_amounts(doc, settings):
+    """(rows, deductible IVA): each line's amount to book, adding up to the
+    document's net total plus the IVA that stays in the cost, and the IVA left
+    for the IVA account.
 
-    Line IVA is used only when the lines' IVA adds up to the IVA total; a
-    receipt whose IVA table is cut off has no usable line IVA, so the total IVA
+    IVA stays in the cost when the document is not a valid tax invoice, and on
+    lines booked to an account marked "IVA never deductible" (Copa: meals and
+    drinks). Line IVA is used only when the lines' IVA adds up to the IVA total;
+    a receipt whose IVA table is cut off has no usable line IVA, so the total IVA
     is spread over the lines in proportion to their net amounts.
     """
     lines = list(doc.lines)
     total_net = sum(flt(l.net_amount) for l in lines) or 1.0
     iva_total = flt(doc.iva_total)
-    add_iva = bool(iva_total) and not doc.is_valid_tax_invoice
+    no_iva = {a.account for a in settings.accounts if a.get("iva_not_deductible")}
+    keep = [bool(iva_total) and (not doc.is_valid_tax_invoice or l.account in no_iva) for l in lines]
     line_iva = sum(flt(l.iva_amount) for l in lines)
-    per_line = add_iva and abs(line_iva - iva_total) <= max(1.0, iva_total * 0.005)
-    out = []
-    for l in lines:
+    per_line = abs(line_iva - iva_total) <= max(1.0, iva_total * 0.005)
+    out, kept = [], 0.0
+    for l, k in zip(lines, keep):
         amount = flt(l.net_amount)
-        if add_iva:
-            amount += flt(l.iva_amount) if per_line else iva_total * flt(l.net_amount) / total_net
+        if k:
+            share = flt(l.iva_amount) if per_line else iva_total * flt(l.net_amount) / total_net
+            amount += share
+            kept += share
         out.append((l, flt(amount, 2)))
+    if lines and all(keep):
+        kept = iva_total
+    kept = flt(kept, 2)
     # Keep the cents rounding loses: the lines must carry exactly the printed total.
     if out:
-        target = flt(doc.net_total) or total_net
-        if add_iva:
-            target += iva_total
+        target = (flt(doc.net_total) or total_net) + kept
         diff = flt(target - sum(a for _, a in out), 2)
         if diff and abs(diff) < 1:
             l, a = out[-1]
             out[-1] = (l, flt(a + diff, 2))
-    return out
+    return out, flt(iva_total - kept, 2)
 
 
 def _unit_uom():
@@ -111,11 +118,15 @@ def _purchase_invoice(doc, settings):
     pi.posting_date = _posting_date(doc, settings)
     pi.due_date = pi.posting_date
     pi.currency = doc.currency
+    rate, _note = _rate(doc, pi.posting_date)
+    if rate != 1.0:
+        pi.conversion_rate = rate
     pi.disable_rounded_total = 1
     pi.update_stock = 0
     pi.remarks = _remark(doc)
     uom = _unit_uom()
-    for line, amount in _line_amounts(doc):
+    rows, deductible_iva = _line_amounts(doc, settings)
+    for line, amount in rows:
         pi.append("items", {
             "item_name": (line.description or "Expense")[:140],
             "description": line.description or "Expense",
@@ -128,11 +139,11 @@ def _purchase_invoice(doc, settings):
             "expense_account": line.account,
             "cost_center": doc.cost_center,
         })
-    if doc.is_valid_tax_invoice and flt(doc.iva_total):
+    if deductible_iva:
         pi.append("taxes", {
             "category": "Total", "add_deduct_tax": "Add", "charge_type": "Actual",
             "account_head": settings.iva_account, "description": "IVA",
-            "tax_amount": flt(doc.iva_total), "cost_center": doc.cost_center,
+            "tax_amount": deductible_iva, "cost_center": doc.cost_center,
         })
     if flt(doc.withholding_total):
         pi.append("taxes", {
@@ -160,19 +171,16 @@ def _purchase_invoice(doc, settings):
 
 
 def _rate(doc, posting_date):
-    """1 for documents in the company currency, else the rate to convert them."""
+    """1 for documents in the company currency, else the rate the accountant confirmed."""
     company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
     if not doc.currency or doc.currency == company_currency:
         return 1.0, None
-    from erpnext.setup.utils import get_exchange_rate
-    rate = flt(get_exchange_rate(doc.currency, company_currency, posting_date))
-    if not rate:
-        frappe.throw(_("No exchange rate {0} to {1}. Add one in Currency Exchange.").format(doc.currency, company_currency))
-    last = frappe.db.get_value("Currency Exchange", {"from_currency": doc.currency, "to_currency": company_currency,
-                                                     "date": ("<=", posting_date)}, "date", order_by="date desc")
-    note = "%s %s converted at %s (rate of %s)" % (
+    if needs_rate(doc):
+        frappe.throw(_("Confirm the {0} exchange rate first.").format(doc.currency), title=_("Exchange rate"))
+    rate = flt(doc.exchange_rate)
+    note = "%s %s converted at %s %s per %s (rate confirmed by the accountant)" % (
         doc.currency, frappe.format_value(flt(doc.grand_total), {"fieldtype": "Float", "precision": 2}),
-        rate, last or "today")
+        frappe.format_value(rate, {"fieldtype": "Float", "precision": 4}), company_currency, doc.currency)
     return rate, note
 
 
@@ -188,14 +196,12 @@ def _journal_entry(doc, settings, insert=True):
     rate, rate_note = _rate(doc, je.posting_date)
     if rate_note:
         je.user_remark += "\n" + rate_note
-    if rate_note and insert:
-        _note_on_document(doc, "The document is in %s: the Journal Entry is in company currency, %s. "
-                               "Check the rate." % (doc.currency, rate_note))
     total = 0.0
     # One debit row per account (lines on the same account are added up), as
     # the accountants book by hand; the row remark lists what it covers.
     rows = {}
-    for line, amount in _line_amounts(doc):
+    amounts, deductible_iva = _line_amounts(doc, settings)
+    for line, amount in amounts:
         amount = flt(amount * rate, 2)
         row = rows.get(line.account)
         if not row:
@@ -205,8 +211,8 @@ def _journal_entry(doc, settings, insert=True):
         row.debit_in_account_currency = flt(row.debit_in_account_currency + amount, 2)
         row.user_remark = "; ".join(x for x in (row.user_remark, line.description) if x)[:500]
         total += amount
-    if doc.is_valid_tax_invoice and flt(doc.iva_total):
-        iva = flt(flt(doc.iva_total) * rate, 2)
+    if deductible_iva:
+        iva = flt(deductible_iva * rate, 2)
         je.append("accounts", {"account": settings.iva_account, "debit_in_account_currency": iva})
         total += iva
     if flt(doc.withholding_total):
@@ -243,6 +249,10 @@ def preview(doc):
     settings = get_settings()
     out = {"target": settings.target_document, "rows": [], "debit": 0.0, "credit": 0.0, "problem": None}
     if settings.target_document != "Journal Entry":
+        return out
+    if needs_rate(doc):
+        out["problem"] = _("The invoice is in {0}: confirm the exchange rate to see the entry.").format(doc.currency)
+        out["needs_rate"] = 1
         return out
     try:
         je = _journal_entry(doc, settings, insert=False)

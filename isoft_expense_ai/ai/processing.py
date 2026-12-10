@@ -34,13 +34,22 @@ def process(name):
         doc.ai_calls = 1
         doc.input_tokens = meta["input_tokens"]
         doc.output_tokens = meta["output_tokens"]
+        data, reread_note = _read_again_if_needed(settings, doc, data)
         doc.extracted_json = json.dumps(data, ensure_ascii=False, indent=1)
         doc.error = None
 
         warnings = resolve.apply_extraction(doc, data)
+        if reread_note:
+            warnings.append(reread_note)
+        unclear = _unclear_photo(doc, data)
+        if unclear:
+            warnings.insert(0, unclear)
         warnings += resolve.find_supplier(doc)
         duplicate, dup_warnings = resolve.find_duplicates(doc)
         warnings += dup_warnings
+        warnings += resolve.check_unusual(doc)
+        if unclear:
+            doc.flags.hold_draft = (doc.flags.hold_draft or []) + ["the photo is not clear enough"]
         warnings += resolve.check_amounts(doc, data.get("customer_nif"), data.get("customer_name"))
 
         history = resolve.supplier_history(doc.company, doc.supplier, settings.history_months)
@@ -52,6 +61,7 @@ def process(name):
                 doc.ai_calls += 1
                 doc.input_tokens += meta2["input_tokens"]
                 doc.output_tokens += meta2["output_tokens"]
+        resolve.single_account(doc, settings)
         warnings += resolve.apply_withholding(doc, settings)
 
         if not doc.cost_center:
@@ -76,6 +86,41 @@ def process(name):
         _fail(name, "Unexpected error while reading the document (Error Log %s)." % getattr(log, "name", ""))
     finally:
         _notify(name)
+
+
+UNCLEAR_PHOTO = "The photo is not clear enough to read. Take it again."
+KEY_FIELDS = ("supplier_name", "supplier_nif", "invoice_no", "invoice_date", "grand_total", "net_total", "iva_total")
+
+
+def _unclear_photo(doc, data):
+    """A photo (not a PDF) the AI could not read the essentials of: the page offers to take it again."""
+    if (doc.file or "").lower().endswith(".pdf"):
+        return None
+    unreadable = {f for f in (data.get("unreadable_fields") or []) if f in KEY_FIELDS}
+    if not data.get("grand_total") or len(unreadable) >= 2:
+        return UNCLEAR_PHOTO
+    return None
+
+
+def _read_again_if_needed(settings, doc, data):
+    """When a reading does not add up (lines vs net total, net + IVA vs total), the
+    file is read once more with what went wrong; the reading with fewer problems
+    is kept. A covered or faded receipt is often read right the second time."""
+    problems = resolve.reading_problems(data)
+    if not problems or not data.get("is_supplier_document") or data.get("multiple_documents"):
+        return data, None
+    hint = ("A first reading of this document did not add up: %s. Read it again carefully: check every amount "
+            "digit by digit, that the lines add up to the net total and that net + IVA is the total. If a value "
+            "is covered or unclear, return null instead of a guess." % "; ".join(problems))
+    second, meta, _hash = extract.extract(settings, doc.file, hint=hint)
+    doc.ai_calls += 1
+    doc.input_tokens += meta["input_tokens"]
+    doc.output_tokens += meta["output_tokens"]
+    problems2 = resolve.reading_problems(second)
+    if len(problems2) < len(problems):
+        return second, ("Read twice: the first reading did not add up (%s); the second did%s."
+                        % ("; ".join(problems), "" if not problems2 else " better"))
+    return data, "Read twice: it did not add up either time (%s)." % "; ".join(problems)
 
 
 def auto_draft(name, settings):

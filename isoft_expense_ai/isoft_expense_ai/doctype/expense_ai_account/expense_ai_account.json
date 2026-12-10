@@ -8,6 +8,7 @@
   "account",
   "use_for",
   "subject_to_withholding",
+  "iva_not_deductible",
   "enabled"
  ],
  "fields": [
@@ -35,6 +36,15 @@
    "columns": 1
   },
   {
+   "default": "0",
+   "description": "IVA on this account always stays in the cost (for example Copa: meals and drinks).",
+   "fieldname": "iva_not_deductible",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "IVA never deductible",
+   "columns": 1
+  },
+  {
    "fieldname": "enabled",
    "fieldtype": "Check",
    "label": "Enabled",
@@ -44,7 +54,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-08 13:00:00.000000",
+ "modified": "2026-12-10 12:14:00.000000",
  "modified_by": "Administrator",
  "module": "Isoft Expense AI",
  "name": "Expense AI Account",

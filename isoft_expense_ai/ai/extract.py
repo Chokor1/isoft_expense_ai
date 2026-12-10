@@ -42,7 +42,8 @@ SCHEMA = {
     "required": [
         "is_supplier_document", "multiple_documents", "doc_type", "supplier_name", "supplier_nif",
         "customer_name", "customer_nif", "invoice_no", "invoice_date", "currency", "lines",
-        "net_total", "iva_total", "withholding_amount", "grand_total", "unreadable_fields", "notes",
+        "net_total", "iva_total", "withholding_amount", "grand_total", "global_discount",
+        "unreadable_fields", "notes",
     ],
     "properties": {
         "is_supplier_document": {"type": "boolean"},
@@ -60,6 +61,7 @@ SCHEMA = {
         "iva_total": _nullable("number"),
         "withholding_amount": _nullable("number"),
         "grand_total": _nullable("number"),
+        "global_discount": _nullable("number"),
         "unreadable_fields": {"type": "array", "items": {"type": "string"}},
         "notes": {"type": "string"},
     },
@@ -79,6 +81,7 @@ How Angolan documents look:
 What to return:
 - One entry in lines per printed line. net_amount is the line amount WITHOUT IVA. If only a price with IVA is printed, remove the IVA using the line's rate. iva_amount is that line's IVA when it can be worked out, else null.
 - net_total = total without IVA ("Total Ilíquido", "Base tributável", "Total s/ IVA"), iva_total = total IVA, grand_total = the document total ("Total", "Total a pagar") as printed.
+- global_discount = a discount printed on the document total rather than on a line ("Desconto global", "Desconto financeiro"), as a positive amount without IVA; null when there is none. Keep the lines as printed, before that discount.
 - is_supplier_document is false when the file is not an invoice or receipt from a supplier. A proforma ("Factura Proforma"), a quote ("Orçamento", "Cotação"), an order or a delivery note is NOT a supplier document: return false and doc_type Other.
 - multiple_documents is true when the file holds more than one invoice; then read only the first.
 - When a value cannot be read with confidence, return null and name the field in unreadable_fields. Never guess a NIF, an invoice number or an amount.
@@ -109,13 +112,14 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def extract(settings, file_url, data=None):
-    """Return (data, meta, file_hash). ``data`` overrides reading the file (used by the accuracy test)."""
+def extract(settings, file_url, data=None, hint=None):
+    """Return (data, meta, file_hash). ``data`` overrides reading the file (used by the accuracy test);
+    ``hint`` is added to the request when a first reading did not add up."""
     data = data if data is not None else file_bytes(file_url)
     limit = int(settings.max_file_mb or 20) * 1024 * 1024
     if len(data) > limit:
         raise AIError("The file is %.1f MB; the limit is %s MB." % (len(data) / 1048576.0, settings.max_file_mb))
     block = content_block(file_url, data)
-    content = [block, {"type": "text", "text": "Read this supplier document."}]
+    content = [block, {"type": "text", "text": "Read this supplier document." + ("\n\n" + hint if hint else "")}]
     result, meta = call_json(settings, [{"type": "text", "text": SYSTEM}], content, SCHEMA, max_tokens=16000)
     return result, meta, sha256(data)

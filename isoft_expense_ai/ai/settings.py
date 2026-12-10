@@ -25,12 +25,14 @@ DEFAULTS = {
     "history_min_entries": 3,
     "history_min_share": 80,
     "history_months": 18,
+    "one_account_per_invoice": 0,
     "auto_create_draft": 1,
     "auto_submit": 0,
     "auto_submit_limit": 0,
 }
 
-INT_FIELDS = {"enabled", "max_file_mb", "history_min_entries", "history_months", "auto_create_draft", "auto_submit"}
+INT_FIELDS = {"enabled", "max_file_mb", "history_min_entries", "history_months", "auto_create_draft", "auto_submit",
+              "one_account_per_invoice"}
 FLOAT_FIELDS = {"withholding_rate", "history_min_share", "auto_submit_limit"}
 
 
@@ -57,7 +59,7 @@ def allowed_accounts():
     """Enabled rows of the allowed-accounts table, with each account's number."""
     return frappe.db.sql(
         """
-        select r.account, r.use_for, r.subject_to_withholding,
+        select r.account, r.use_for, r.subject_to_withholding, r.iva_not_deductible,
                a.account_number, a.account_name, a.company
         from `tabExpense AI Account` r
         join tabAccount a on a.name = r.account

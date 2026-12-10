@@ -27,6 +27,7 @@
   "history_min_share",
   "cb_choice",
   "history_months",
+  "one_account_per_invoice",
   "sb_accounts",
   "accounts"
  ],
@@ -220,6 +221,13 @@
    "default": "18"
   },
   {
+   "default": "0",
+   "fieldname": "one_account_per_invoice",
+   "fieldtype": "Check",
+   "label": "Book each invoice to one account",
+   "description": "All lines go to the account that carries most of the invoice, as most accountants book by hand. Off: each line keeps its own account."
+  },
+  {
    "fieldname": "sb_accounts",
    "fieldtype": "Section Break",
    "label": "Allowed expense accounts",
@@ -233,7 +241,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-08 17:00:00.000000",
+ "modified": "2026-12-10 12:14:00.000000",
  "modified_by": "Administrator",
  "module": "Isoft Expense AI",
  "name": "Expense AI Settings",

@@ -5,12 +5,13 @@ withholding, and the account for each line from rules or supplier history.
 Lines left without an account here go to classify.py.
 """
 
+import difflib
 import re
 import unicodedata
 from collections import Counter
 
 import frappe
-from frappe.utils import add_months, flt, getdate, nowdate
+from frappe.utils import add_days, add_months, flt, getdate, nowdate
 
 VALID_IVA_RATES = (0, 5, 7, 14)
 TAX_INVOICE_TYPES = ("FT", "FR", "FS", "ND")
@@ -68,6 +69,12 @@ def apply_extraction(doc, data):
         doc.currency = company_currency
         warnings.append("Currency %s is not set up; check the currency." % currency)
 
+    # A foreign invoice waits for the accountant to confirm the rate; the
+    # suggestion is the last rate confirmed for that currency, else the last
+    # Currency Exchange rate, else 0.
+    doc.exchange_rate_confirmed = 0
+    doc.exchange_rate = suggested_rate(doc.currency, company_currency) if doc.currency != company_currency else 0
+
     doc.net_total = flt(data.get("net_total"))
     doc.iva_total = flt(data.get("iva_total"))
     doc.withholding_on_invoice = flt(data.get("withholding_amount"))
@@ -82,6 +89,8 @@ def apply_extraction(doc, data):
             "iva_rate": flt(line.get("iva_rate")) if line.get("iva_rate") is not None else None,
             "iva_amount": flt(line.get("iva_amount")) if line.get("iva_amount") is not None else None,
         })
+
+    warnings += _spread_discount(doc, data)
 
     # A document read with no lines still needs one line to carry the account.
     if not doc.lines and doc.net_total:
@@ -101,6 +110,78 @@ def apply_extraction(doc, data):
     if data.get("notes"):
         warnings.append("Note from the reading: %s" % data["notes"])
     return warnings
+
+
+def suggested_rate(currency, company_currency):
+    """The rate to offer for a foreign invoice: the last one an accountant
+    confirmed for this currency, else the last Currency Exchange record, else 0."""
+    last = frappe.db.sql(
+        """select exchange_rate from `tabExpense Document`
+           where currency = %s and exchange_rate_confirmed = 1 and exchange_rate > 0
+           order by modified desc limit 1""", currency)
+    if last:
+        return flt(last[0][0])
+    return flt(frappe.db.get_value("Currency Exchange", {"from_currency": currency, "to_currency": company_currency},
+                                   "exchange_rate", order_by="date desc"))
+
+
+def needs_rate(doc):
+    company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
+    return bool(doc.currency and doc.currency != company_currency
+                and not (doc.get("exchange_rate_confirmed") and flt(doc.get("exchange_rate")) > 0))
+
+
+def _discount_explains(data, lines_net, net):
+    """True when a discount printed on the total explains lines adding up to more than the net total."""
+    discount = flt(data.get("global_discount"))
+    if discount and abs(lines_net - discount - net) <= tolerance(net):
+        return True
+    notes = norm_text(data.get("notes"))
+    return "discount" in notes or "desconto" in notes
+
+
+def _totals_agree(net, iva, withholding, total):
+    return bool(total) and (abs(net + iva - total) <= tolerance(total)
+                            or abs(net + iva - withholding - total) <= tolerance(total))
+
+
+def _spread_discount(doc, data):
+    """A discount on the document total, not on a line: the lines add up to more
+    than the net total while net + IVA is the total. Spread it over the lines in
+    proportion, so each account carries its share and the lines add up."""
+    net = flt(doc.net_total)
+    lines_net = sum(flt(l.net_amount) for l in doc.lines)
+    if not (doc.lines and net > 0 and lines_net > net + tolerance(net)):
+        return []
+    if not _totals_agree(net, flt(doc.iva_total), flt(doc.withholding_on_invoice), flt(doc.grand_total)):
+        return []
+    if not _discount_explains(data, lines_net, net):
+        return []
+    ratio = net / lines_net
+    for l in doc.lines:
+        l.net_amount = flt(flt(l.net_amount) * ratio, 2)
+        if l.iva_amount is not None:
+            l.iva_amount = flt(flt(l.iva_amount) * ratio, 2)
+    doc.lines[-1].net_amount = flt(doc.lines[-1].net_amount + net - sum(flt(l.net_amount) for l in doc.lines), 2)
+    return ["A discount of %s (%.2f%%) on the document total was spread over the lines."
+            % (fmt(lines_net - net), 100.0 * (1 - ratio))]
+
+
+def reading_problems(data):
+    """What does not add up in a reading; a second reading is asked for when there is something."""
+    out = []
+    lines = data.get("lines") or []
+    net, iva = flt(data.get("net_total")), flt(data.get("iva_total"))
+    total, withholding = flt(data.get("grand_total")), flt(data.get("withholding_amount"))
+    lines_net = sum(flt(l.get("net_amount")) for l in lines)
+    if not total:
+        out.append("the total was not read")
+    if net and lines and abs(lines_net - net) > tolerance(net) \
+            and not (lines_net > net and _discount_explains(data, lines_net, net)):
+        out.append("the lines add up to %s, not to the net total %s" % (fmt(lines_net), fmt(net)))
+    if total and not _totals_agree(net, iva, withholding, total):
+        out.append("net %s + IVA %s is not the total %s" % (fmt(net), fmt(iva), fmt(total)))
+    return out
 
 
 # --- 2. supplier -------------------------------------------------------------
@@ -131,9 +212,40 @@ def find_supplier(doc):
             warnings.append("Supplier found by name only (NIF %s is not on the supplier)." % doc.supplier_nif
                             if doc.supplier_nif else "Supplier found by name (no NIF could be read on the document).")
         return warnings
+    close = _supplier_by_close_name(doc.supplier_name_read)
+    if close:
+        doc.supplier = close[0]
+        warnings.append('Supplier found by a close name: the document reads "%s"%s. Check that it is %s.'
+                        % (doc.supplier_name_read, (" with NIF " + doc.supplier_nif) if doc.supplier_nif else "",
+                           doc.supplier))
+        return warnings
     warnings.append("No supplier with NIF %s. Choose the supplier or create it first."
                     % (doc.supplier_nif or "(not read)"))
     return warnings
+
+
+def _supplier_by_close_name(name_read):
+    """(supplier, tax_id) whose name is nearly the one read ("TRADING CONTROL" for
+    Trading Constroi), when exactly one supplier is that close."""
+    key = norm_name(name_read)
+    if len(key) < 5:
+        return None
+    rows = frappe.db.sql("select name, supplier_name, ifnull(tax_id, '') from tabSupplier where disabled = 0",
+                         as_list=True)
+    scored = []
+    for name, supplier_name, tax_id in rows:
+        cand = norm_name(supplier_name)
+        if not cand:
+            continue
+        ratio = difflib.SequenceMatcher(None, key, cand).ratio()
+        # A name read off a receipt often adds activity words: compare the first words too.
+        k1, c1 = key.split()[0], cand.split()[0]
+        first = difflib.SequenceMatcher(None, k1, c1).ratio() if len(k1) >= 5 and len(c1) >= 5 else 0
+        scored.append((max(ratio, first if ratio > 0.6 else 0), name, tax_id))
+    scored.sort(reverse=True)
+    if scored and scored[0][0] >= 0.85 and (len(scored) == 1 or scored[1][0] < scored[0][0] - 0.08):
+        return scored[0][1], scored[0][2]
+    return None
 
 
 LEGAL_WORDS = {"lda", "limitada", "sa", "su", "ltd", "ltda", "sarl", "unipessoal", "e", "&"}
@@ -232,6 +344,64 @@ def find_duplicates(doc):
     return duplicate, warnings
 
 
+REISSUE_DAYS = 45
+AMOUNT_JUMP = 10
+
+
+def check_unusual(doc):
+    """Warnings that hold the automatic draft (kept in doc.flags.hold_draft): the
+    same total from the same supplier shortly before (an invoice issued again
+    under a new number), or a total far above anything the supplier billed
+    before (an amount misread, for example 556.149,73 read as 556 149 730)."""
+    warnings, hold = [], []
+    doc.flags.hold_draft = hold
+    total = flt(doc.grand_total)
+    if not doc.supplier or not total:
+        return warnings
+    day = getdate(doc.invoice_date or nowdate())
+    args = {"name": doc.name, "company": doc.company, "supplier": doc.supplier, "total": abs(total),
+            "tol": tolerance(total), "since": add_days(day, -REISSUE_DAYS), "until": add_days(day, REISSUE_DAYS),
+            "ref": norm_ref(doc.invoice_no), "draft": doc.get("reference_name") or ""}
+    same = frappe.db.sql(
+        """select name, invoice_no from `tabExpense Document`
+           where name != %(name)s and company = %(company)s and supplier = %(supplier)s
+             and status not in ('Duplicate', 'Failed') and abs(abs(grand_total) - %(total)s) <= %(tol)s
+             and ifnull(invoice_date, date(creation)) between %(since)s and %(until)s
+             and replace(upper(ifnull(invoice_no, '')), ' ', '') != %(ref)s
+           order by creation limit 3""", args, as_dict=True)
+    same_je = frappe.db.sql(
+        """select distinct je.name from `tabJournal Entry` je
+           join `tabJournal Entry Account` a on a.parent = je.name
+           where je.docstatus = 1 and je.company = %(company)s and je.name != %(draft)s
+             and a.party_type = 'Supplier' and a.party = %(supplier)s
+             and abs(a.credit_in_account_currency - %(total)s) <= %(tol)s
+             and je.posting_date between %(since)s and %(until)s
+           limit 3""", args, as_dict=True)
+    found = ["%s (%s)" % (r.name, r.invoice_no or "no number") for r in same] + [r.name for r in same_je]
+    if found:
+        warnings.append("Same supplier and total: %s also has %s within %s days. Check that this is not the same "
+                        "invoice issued again under a new number." % (", ".join(found), fmt(total), REISSUE_DAYS))
+        hold.append("the same supplier has another document with the same total")
+
+    largest = frappe.db.sql(
+        """select max(x), count(*) from (
+             select abs(grand_total) x from `tabExpense Document`
+              where name != %(name)s and company = %(company)s and supplier = %(supplier)s
+                and status not in ('Duplicate', 'Failed') and grand_total != 0
+             union all
+             select a.credit_in_account_currency x from `tabJournal Entry Account` a
+              join `tabJournal Entry` je on je.name = a.parent
+              where je.docstatus = 1 and je.company = %(company)s and je.name != %(draft)s
+                and a.party_type = 'Supplier' and a.party = %(supplier)s and a.credit_in_account_currency > 0
+           ) t""", args)
+    biggest, count = largest[0] if largest else (None, 0)
+    if count and count >= 2 and flt(biggest) and abs(total) > AMOUNT_JUMP * flt(biggest):
+        warnings.append("The total %s is more than %s times the largest amount this supplier billed before (%s). "
+                        "Check that the amount was read correctly." % (fmt(total), AMOUNT_JUMP, fmt(biggest)))
+        hold.append("the total is far above anything this supplier billed before")
+    return warnings
+
+
 # --- 4. arithmetic and IVA validity ------------------------------------------
 
 def check_amounts(doc, customer_nif, customer_name=None):
@@ -291,7 +461,9 @@ def check_amounts(doc, customer_nif, customer_name=None):
 
 def auto_draft_blockers(doc, data):
     """Reasons a draft must not be made without a person looking first."""
-    out = []
+    out = list(doc.flags.hold_draft or [])
+    if needs_rate(doc):
+        out.append("the %s exchange rate has to be confirmed first" % doc.currency)
     if not data.get("is_supplier_document"):
         out.append("it does not look like a supplier invoice")
     if data.get("multiple_documents"):
@@ -451,6 +623,31 @@ def choose_accounts(doc, settings, history):
         else:
             unresolved.append(line)
     return unresolved
+
+
+def single_account(doc, settings):
+    """With "Book each invoice to one account" on, every line goes to the account
+    that carries most of the invoice, as the accountants book by hand."""
+    if not settings.one_account_per_invoice:
+        return
+    sums = Counter()
+    for l in doc.lines:
+        if l.account:
+            sums[l.account] += abs(flt(l.net_amount))
+    if not sums or (len(sums) == 1 and all(l.account for l in doc.lines)):
+        return
+    main = sums.most_common(1)[0][0]
+    ref = next(l for l in doc.lines if l.account == main)
+    withholding_accounts = {a.account for a in settings.accounts if a.subject_to_withholding}
+    for l in doc.lines:
+        if l.account == main:
+            continue
+        l.account = l.suggested_account = main
+        l.account_source = ref.account_source
+        l.confidence = ref.confidence
+        l.reason = ("Whole invoice booked to %s, the account of most of it (setting: one account per invoice)."
+                    % main.split(" - ")[0])
+        l.withholding = 1 if main in withholding_accounts else 0
 
 
 def apply_withholding(doc, settings):
