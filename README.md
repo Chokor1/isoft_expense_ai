@@ -48,14 +48,18 @@ Drafts are created automatically after reading; automatic submit is an option, o
 
 The accountant's inbox, in the Invenza layout (sidebar, light/dark from the desk theme).
 
-* **Upload PDF**: drop PDFs or photos anywhere on the page, paste a screenshot, or use
-  Upload PDF. Files are private; reading starts straight away and the queue updates live.
-* **Take photo**: opens the phone camera. Before upload the photo is checked in the browser: too
-  small (< 700 px), too dark, empty, or blurred (Laplacian sharpness < 80 on a 1000 px copy;
-  sharp scans measure 700+, a 2 px blur about 20) is refused and the person must take it again;
-  there is no "use anyway". Accepted photos are sent as a JPEG of at most 2400 px. If the AI still
-  cannot read the total or two key fields, the document says "Take it again" and a retaken photo
-  replaces it.
+* **Upload** (one button, top right): opens a menu with two choices, a sheet from the bottom on a phone.
+  * **Upload file**: PDFs and images (JPG, PNG, WEBP, HEIC), several at once. Files can also be dropped
+    anywhere on the page or pasted. Files are private; reading starts straight away and the queue updates live.
+  * **Take photo**: a phone or tablet opens its own camera app; a computer opens the webcam inside the page
+    (greyed out when the computer has no camera).
+  * Every image, picked or photographed, is checked in the browser before upload: too small (< 700 px),
+    too dark, empty, or blurred (Laplacian sharpness < 80 on a 1000 px copy; sharp scans measure 700+,
+    a 2 px blur about 20) is refused. A photo must be taken again; refused files are listed in one
+    message with "Choose another file" or "Take photo". There is no "use anyway". Accepted images are
+    sent as a JPEG of at most 2400 px. If the AI still cannot read the total or two key fields, the
+    document says "Take it again" and a retaken photo replaces it.
+  * The empty inbox shows the same two choices as large tiles.
 * **Phone**: below 760 px the sidebar becomes a menu (☰), the list fills the screen, and a document
   opens full screen (summary first, Approve bar at the bottom, "Open the PDF" since phones do not
   show PDFs inline).

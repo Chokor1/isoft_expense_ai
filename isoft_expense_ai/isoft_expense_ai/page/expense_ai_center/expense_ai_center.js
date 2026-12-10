@@ -5,6 +5,8 @@
 const EAI = 'isoft_expense_ai.center.';
 const ROUTE = 'expense-ai-center';
 const UPLOAD_EXT = ['pdf', 'jpg', 'jpeg', 'png', 'webp'];
+const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'];
+const FILE_ACCEPT = '.pdf,application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif';
 const UNCLEAR = 'The photo is not clear enough';
 
 const STATUS = {
@@ -66,6 +68,8 @@ function fmt_rate(v) {
 	while (d < 4 && Math.abs(v * 10 ** d - Math.round(v * 10 ** d)) > 1e-6) d++;
 	return format_number(v, null, d);
 }
+/** Phones and tablets open their own camera app; computers use the webcam in the page. */
+function uses_native_camera() { return window.matchMedia('(pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches; }
 function is_phone() { return window.matchMedia('(max-width: 760px)').matches; }
 
 // ---------------------------------------------------------------- photo check
@@ -225,8 +229,15 @@ class ExpenseAICenter {
 			<div class="eai-sb-backdrop"></div>
 			<div class="eai-drop"><div class="eai-drop-card"><i class="fa-solid fa-file-arrow-up"></i>
 				<b>${__('Drop to read')}</b><span>${__('PDF or photo of a supplier invoice; several at once is fine')}</span></div></div>
-			<input type="file" class="eai-file" multiple accept=".pdf,application/pdf" hidden>
+			<input type="file" class="eai-file" multiple accept="${FILE_ACCEPT}" hidden>
 			<input type="file" class="eai-camera" accept="image/*" capture="environment" hidden>
+			<div class="eai-add-backdrop"></div>
+			<div class="eai-add-menu" role="menu" aria-label="${__('Add an invoice')}">
+				<div class="eai-add-title">${__('Add an invoice')}</div>
+				${this.html_add_options('menuitem')}
+				<div class="eai-add-foot">${__('Or drop files anywhere on this page, or paste with Ctrl+V.')}</div>
+				<button class="eai-btn eai-add-cancel">${__('Cancel')}</button>
+			</div>
 		</div>`).appendTo($(this.wrapper).find('.layout-main-section'));
 		this.$top = this.$root.find('.eai-top');
 		this.$body = this.$root.find('.eai-body');
@@ -239,8 +250,26 @@ class ExpenseAICenter {
 		this.$root.on('click', '.eai-nav-link[data-go]', function () { me.toggle_menu(false); frappe.set_route($(this).attr('data-go')); });
 		this.$root.on('click', '.eai-menu-btn', () => this.toggle_menu(true));
 		this.$root.on('click', '.eai-sb-backdrop', () => this.toggle_menu(false));
-		this.$root.on('click', '.eai-upload', () => this.pick_files());
-		this.$root.on('click', '.eai-photo', () => this.take_photo());
+		this.$root.on('click', '.eai-add', (e) => { e.stopPropagation(); this.toggle_add(e.currentTarget); });
+		this.$root.on('click', '.eai-add-backdrop, .eai-add-cancel', () => this.toggle_add(null));
+		this.$root.on('click', '[data-add]', (e) => {
+			const act = $(e.currentTarget).attr('data-add');
+			this.toggle_add(null);
+			if (act === 'file') this.pick_files();
+			if (act === 'camera') this.take_photo();
+		});
+		this.$root.on('keydown', '.eai-add-menu', (e) => {
+			const $items = this.$root.find('.eai-add-menu [data-add]:not(:disabled)');
+			const i = $items.index(document.activeElement);
+			if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.toggle_add(null, true); }
+			if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+				e.preventDefault();
+				$items.eq((i + (e.key === 'ArrowDown' ? 1 : -1) + $items.length) % $items.length).trigger('focus');
+			}
+		});
+		$(document).on('click.eaiadd', (e) => {
+			if (!$(e.target).closest('.eai-add-menu, .eai-add').length) this.toggle_add(null);
+		});
 		this.$root.find('.eai-camera').on('change', (e) => {
 			const f = e.target.files && e.target.files[0];
 			e.target.value = '';
@@ -320,19 +349,122 @@ class ExpenseAICenter {
 	/** Phone: the sidebar slides in over the page. */
 	toggle_menu(on) { $('body').toggleClass('eai-sb-open', !!on); }
 
-	/** The buttons at the right of every top bar. */
+	/** The one Upload button at the right of every top bar; it opens the add menu. */
 	html_add_buttons() {
-		return `<button class="eai-btn eai-photo" title="${__('Take a photo of an invoice')}"><i class="fa-solid fa-camera"></i><span class="lbl">${__('Take photo')}</span></button>
-			<button class="eai-btn primary eai-upload" title="${__('Upload PDF invoices')}"><i class="fa-solid fa-arrow-up-from-bracket"></i><span class="lbl">${__('Upload PDF')}</span></button>`;
+		return `<button class="eai-btn primary eai-add" aria-haspopup="menu" aria-expanded="false">
+			<i class="fa-solid fa-plus"></i><span class="lbl">${__('Upload')}</span><i class="fa-solid fa-chevron-down eai-add-caret"></i></button>`;
+	}
+
+	/** The two ways in: a file (PDF or image) or the camera. Used by the menu and the empty page. */
+	html_add_options(role) {
+		const r = role ? ` role="${role}"` : '';
+		return `<button class="eai-add-opt" data-add="file"${r}>
+				<span class="eai-add-ic file"><i class="fa-solid fa-file-arrow-up"></i></span>
+				<span class="eai-add-txt"><b>${__('Upload file')}</b><small>${__('PDF or image, several at once')}</small></span></button>
+			<button class="eai-add-opt" data-add="camera"${r}>
+				<span class="eai-add-ic cam"><i class="fa-solid fa-camera"></i></span>
+				<span class="eai-add-txt"><b>${__('Take photo')}</b><small class="eai-cam-note">${__('Use the camera')}</small></span></button>`;
+	}
+
+	/** Open the add menu under the button (a sheet from the bottom on a phone), or close it. */
+	toggle_add(btn, refocus) {
+		const $m = this.$root.find('.eai-add-menu');
+		const was = this.add_btn;
+		if (!btn || (was === btn && $m.hasClass('open'))) {
+			$m.removeClass('open'); $('body').removeClass('eai-add-open');
+			this.$root.find('.eai-add').attr('aria-expanded', 'false');
+			this.add_btn = null;
+			if (refocus && was) was.focus();
+			return;
+		}
+		this.add_btn = btn;
+		this.$root.find('.eai-add').attr('aria-expanded', 'false');
+		$(btn).attr('aria-expanded', 'true');
+		if (!is_phone()) {
+			const r = btn.getBoundingClientRect();
+			$m.css({ top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right), left: 'auto', bottom: 'auto' });
+		} else {
+			$m.css({ top: '', right: '', left: '', bottom: '' });
+		}
+		$m.addClass('open'); $('body').toggleClass('eai-add-open', is_phone());
+		this.check_camera();
+		setTimeout(() => $m.find('[data-add]:not(:disabled)').first().trigger('focus'), 30);
+	}
+
+	/** On a computer, say so up front when there is no camera to take a photo with. */
+	async check_camera() {
+		if (uses_native_camera()) return;
+		const $opt = this.$root.find('[data-add="camera"]');
+		let has = false;
+		try {
+			has = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
+				&& (await navigator.mediaDevices.enumerateDevices()).some(d => d.kind === 'videoinput');
+		} catch (e) { has = false; }
+		$opt.prop('disabled', !has).toggleClass('off', !has)
+			.find('.eai-cam-note').text(has ? __('Use the camera') : __('No camera on this computer: use your phone'));
 	}
 
 	html_menu_button() {
 		return `<button class="eai-btn icon ghost eai-menu-btn" title="${__('Menu')}" aria-label="${__('Menu')}"><i class="fa-solid fa-bars"></i></button>`;
 	}
 
+	/** Phone or tablet: the device's own camera app. Computer: the webcam inside the page. */
 	take_photo(retake_of) {
 		this.retake_of = retake_of || null;
-		this.$root.find('.eai-camera').trigger('click');
+		if (uses_native_camera() || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) {
+			this.$root.find('.eai-camera').trigger('click');
+		} else {
+			this.open_webcam();
+		}
+	}
+
+	async open_webcam() {
+		let stream;
+		try {
+			stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+				video: { facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } } });
+		} catch (e) {
+			this.retake_of = null;
+			const blocked = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+			frappe.msgprint({ title: __('Camera'), indicator: 'orange', message: blocked
+				? __('The browser blocked the camera. Allow it from the camera icon in the address bar, or use Upload file.')
+				: __('No camera was found. Take the photo with your phone, or use Upload file.') });
+			return;
+		}
+		const $cam = $(`<div class="eai-cam" role="dialog" aria-modal="true" aria-label="${__('Take photo')}">
+			<video playsinline muted autoplay></video>
+			<div class="eai-cam-guide">${__('Fit the whole invoice in the frame, in good light')}</div>
+			<div class="eai-cam-bar">
+				<button class="eai-btn eai-cam-cancel">${__('Cancel')}</button>
+				<button class="eai-cam-shot" aria-label="${__('Take photo')}" title="${__('Take photo')} (Space)"><span></span></button>
+				<span class="eai-cam-res"></span>
+			</div></div>`).appendTo(this.$root);
+		const video = $cam.find('video')[0];
+		video.srcObject = stream;
+		const close = () => {
+			this.cam_close = null;
+			stream.getTracks().forEach(t => t.stop());
+			$(document).off('keydown.eaicam');
+			$cam.remove();
+		};
+		this.cam_close = close;
+		video.onloadedmetadata = () => $cam.find('.eai-cam-res').text(`${video.videoWidth} × ${video.videoHeight}`);
+		const shoot = () => {
+			if (!video.videoWidth) return;
+			const c = document.createElement('canvas');
+			c.width = video.videoWidth; c.height = video.videoHeight;
+			c.getContext('2d').drawImage(video, 0, 0);
+			close();
+			c.toBlob((blob) => {
+				if (blob) this.upload_files([new File([blob], photo_name(), { type: 'image/jpeg' })], true);
+			}, 'image/jpeg', 0.92);
+		};
+		$cam.find('.eai-cam-shot').on('click', shoot).trigger('focus');
+		$cam.find('.eai-cam-cancel').on('click', () => { this.retake_of = null; close(); });
+		$(document).on('keydown.eaicam', (e) => {
+			if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); this.retake_of = null; close(); }
+			if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); shoot(); }
+		});
 	}
 
 	is_here() { return (frappe.get_route_str() || '').split('/')[0] === ROUTE; }
@@ -341,7 +473,11 @@ class ExpenseAICenter {
 		const here = this.is_here();
 		$('body').toggleClass('eai-page', here);
 		if (here) this.apply_collapsed(localStorage.getItem('eai_sb_collapsed') === '1');
-		else $('body').removeClass('eai-sb-collapsed eai-doc-open eai-sb-open');
+		else {
+			$('body').removeClass('eai-sb-collapsed eai-doc-open eai-sb-open eai-add-open');
+			this.toggle_add && this.$root && this.toggle_add(null);
+			this.cam_close && this.cam_close();
+		}
 	}
 
 	on_show() {
@@ -459,8 +595,8 @@ class ExpenseAICenter {
 			const filtered = this.search;
 			this.$list.html(`<div class="eai-list-empty"><i class="fa-solid ${filtered ? 'fa-magnifying-glass' : 'fa-inbox'}"></i>
 				${filtered ? __('Nothing matches “{0}”.', [esc(this.search)]) : this.view === 'inbox'
-					? __('Nothing waiting. Take a photo of an invoice, or upload or drop a PDF.') : __('Nothing here.')}
-				${!filtered && this.view === 'inbox' ? `<div class="eai-list-empty-actions">${this.html_add_buttons()}</div>` : ''}</div>`);
+					? __('Nothing waiting. Upload a PDF or image, or take a photo of an invoice.') : __('Nothing here.')}
+				${!filtered && this.view === 'inbox' ? `<div class="eai-list-empty-actions">${this.html_add_options()}</div>` : ''}</div>`);
 			return;
 		}
 		const html = this.rows.map(r => {
@@ -515,17 +651,19 @@ class ExpenseAICenter {
 		if (!files.length) return;
 		if (this.view === 'insights' || this.view === 'rules') { this.view = 'inbox'; this.render_view(); }
 		const max = (this.boot && this.boot.max_file_mb || 20) * 1024 * 1024;
+		const rejected = [];
 		for (let file of files) {
 			const ext = (file.name.split('.').pop() || '').toLowerCase();
-			const image = (file.type || '').startsWith('image/') || ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'].includes(ext);
+			const image = (file.type || '').startsWith('image/') || IMAGE_EXT.includes(ext);
 			if (!image && !UPLOAD_EXT.includes(ext)) {
-				frappe.show_alert({ message: __('{0}: only PDF files and photos can be read.', [esc(file.name)]), indicator: 'red' }, 6);
+				frappe.show_alert({ message: __('{0}: only PDF files and images (JPG, PNG, WEBP, HEIC) can be read.', [esc(file.name)]), indicator: 'red' }, 6);
 				continue;
 			}
 			if (image) {
-				// Every photo is checked before it is sent: a blurred or dark one is taken again.
-				file = await this.checked_photo(file, from_camera);
-				if (!file) continue;
+				// Every image is checked before it is sent: a blurred, dark or tiny one is refused.
+				const res = await this.checked_photo(file, from_camera);
+				if (res.rejected) { rejected.push(res.rejected); continue; }
+				file = res.file;
 			}
 			if (file.size > max) {
 				frappe.show_alert({ message: __('{0} is larger than {1} MB.', [esc(file.name), this.boot.max_file_mb]), indicator: 'red' }, 6);
@@ -537,45 +675,48 @@ class ExpenseAICenter {
 			this.send_file(u);
 		}
 		this.render_list();
+		if (rejected.length) this.photo_rejected(rejected, from_camera);
 	}
 
-	/** The photo ready to send (upright, compressed), or null when it must be taken again. */
+	/** {file}: the image ready to send (upright, JPEG, at most 2400 px); {rejected}: why it cannot be read. */
 	async checked_photo(file, from_camera) {
 		let loaded;
 		try { loaded = await load_image(file); } catch (e) {
-			frappe.show_alert({ message: __('{0} could not be opened as a photo. Take it again, or save it as JPG.', [esc(file.name)]), indicator: 'red' }, 7);
-			return null;
+			return { rejected: { name: file.name, problems: [__('this browser cannot open it (save it as JPG or PDF)')] } };
 		}
 		try {
 			const q = photo_quality(loaded.img);
-			if (!q.ok) {
-				this.photo_rejected(q, file.name, from_camera);
-				return null;
-			}
+			if (!q.ok) return { rejected: Object.assign({ name: file.name }, q) };
 			const name = from_camera || /^image\.(jpe?g|png)$/i.test(file.name) ? photo_name() : file.name;
-			return (await compress_photo(loaded.img, name)) || file;
+			return { file: (await compress_photo(loaded.img, name)) || file };
 		} finally {
 			URL.revokeObjectURL(loaded.url);
 		}
 	}
 
-	photo_rejected(q, name, from_camera) {
+	/** Refused images: a photo must be taken again; picked files can be replaced or photographed. */
+	photo_rejected(list, from_camera) {
 		const retake = this.retake_of;
-		const dlg = new frappe.ui.Dialog({
-			title: __('Take the photo again'),
-			fields: [{ fieldtype: 'HTML', fieldname: 'm', options: `<div class="eai-retake">
-				<p><b>${__('This photo cannot be read: {0}.', [q.problems.join(__(' and '))])}</b></p>
-				<ul>
+		this.retake_of = null;
+		const one = list.length === 1 ? list[0] : null;
+		const tips = from_camera ? `<ul>
 					<li>${__('Lay the invoice flat on a dark table, in good light, without shadows or flash glare.')}</li>
-					<li>${__('Hold the phone straight above it, so the invoice fills the screen.')}</li>
+					<li>${__('Hold the camera straight above it, so the invoice fills the screen.')}</li>
 					<li>${__('Tap the screen to focus and hold still while the photo is taken.')}</li>
-				</ul>
-				<p class="text-muted small">${esc(name)} · ${__('sharpness {0} (needs {1})', [q.sharpness, PHOTO.sharp])}</p></div>`,
+				</ul>` : `<p>${__('Upload the PDF from the supplier, a sharper scan, or take a photo instead.')}</p>`;
+		const rows = list.map(q => `<li><b>${esc(q.name)}</b>: ${esc(q.problems.join(__(' and ')))}${q.sharpness != null && q.sharpness < PHOTO.sharp
+			? ` <span class="text-muted small">· ${__('sharpness {0} (needs {1})', [q.sharpness, PHOTO.sharp])}</span>` : ''}</li>`).join('');
+		const dlg = new frappe.ui.Dialog({
+			title: from_camera ? __('Take the photo again') : (one ? __('This image cannot be read') : __('{0} images cannot be read', [list.length])),
+			fields: [{ fieldtype: 'HTML', fieldname: 'm', options: `<div class="eai-retake">
+				${from_camera && one ? `<p><b>${__('This photo cannot be read: {0}.', [esc(one.problems.join(__(' and ')))])}</b></p>` : `<ul class="eai-retake-files">${rows}</ul>`}
+				${tips}
+				${from_camera && one && one.sharpness != null && one.sharpness < PHOTO.sharp ? `<p class="text-muted small">${esc(one.name)} · ${__('sharpness {0} (needs {1})', [one.sharpness, PHOTO.sharp])}</p>` : ''}</div>`,
 			}],
-			primary_action_label: __('Take photo again'),
-			primary_action: () => { dlg.hide(); this.take_photo(retake); },
-			secondary_action_label: __('Cancel'),
-			secondary_action: () => { dlg.hide(); this.retake_of = null; },
+			primary_action_label: from_camera ? __('Take photo again') : __('Choose another file'),
+			primary_action: () => { dlg.hide(); from_camera ? this.take_photo(retake) : this.pick_files(); },
+			secondary_action_label: from_camera ? __('Cancel') : __('Take photo'),
+			secondary_action: () => { dlg.hide(); if (!from_camera) this.take_photo(); },
 		});
 		dlg.show();
 	}
@@ -657,7 +798,7 @@ class ExpenseAICenter {
 					<i class="fa-solid fa-file-arrow-up"></i>
 					<h2>${__('Add supplier invoices')}</h2>
 					<p>${__('Take a photo or upload the PDF. The AI reads it, finds the supplier, picks the expense accounts and prepares the journal entry. Nothing is booked until you approve it.')}</p>
-					<div class="eai-welcome-actions">${this.html_add_buttons()}</div>
+					<div class="eai-welcome-actions">${this.html_add_options()}</div>
 					<div class="eai-steps"><span><i class="fa-solid fa-camera"></i>${__('Photo or PDF')}</span><span><i class="fa-solid fa-eye"></i>${__('Check')}</span><span><i class="fa-solid fa-check"></i>${__('Approve')}</span></div>
 				</div></div>`);
 			} else {
