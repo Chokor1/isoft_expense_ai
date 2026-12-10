@@ -36,14 +36,20 @@ The accountant's inbox, in the Invenza layout (sidebar, light/dark from the desk
 * **Upload**: drop PDFs or photos anywhere on the page, paste a screenshot, or use
   Upload invoices. Files are private; reading starts straight away and the queue updates live.
 * **Queue**: Inbox, Ready to approve, Needs attention, Booked by hand, Approved, Reported results.
-* **Document**: the file beside what was read: supplier, number, dates, posting date,
-  totals, lines with their account (and where it came from: rule, history, AI), the exact
-  Journal Entry that will be booked, this supplier's last bookings, notes.
+* **Document**: opens only when a row is clicked (switching section closes it; Esc or ×
+  too). The file sits beside a short summary: checks, net / IVA (deducted or kept in cost) /
+  withholding / total, supplier, accounts, posting date, payment, and the exact Journal Entry
+  that will be booked. "Edit invoice and lines" opens the full editor (opened by itself
+  when the supplier or an account is missing); "Notes and history" holds notes, this
+  supplier's last bookings and reading details.
 * **Approve & submit**: saves any edits, rebuilds the draft if the AI's draft was not
   touched, creates and submits the Journal Entry in one step. The row is locked and the
   version checked, so a double click or a second person cannot book it twice.
-* **Make manual**: a linked draft Journal Entry, filled with what is known, opened in the
-  form; submitting it there closes the document.
+* **Open journal entry**: the AI's draft (created if needed, after the duplicate check)
+  opens in the Journal Entry form to edit and submit; submitting it there closes the
+  document (`learn.on_submit`). Coming back to the tab refreshes the page.
+* **Book by hand (empty entry)**, in the … menu: a linked draft with no accounts, for
+  documents the AI cannot prepare; submitting it closes the document.
 * **Delete**: pending documents only (with their draft and file); the uploader or an Accounts Manager.
 * **Duplicates** (`ai/guard.py`): an invoice already in a submitted entry (same file, or same
   supplier + invoice number) cannot be approved, and its draft cannot be submitted from the

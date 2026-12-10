@@ -338,6 +338,39 @@ def approve(name, modified=None, notes=None, confirm_warnings=0):
 
 
 @frappe.whitelist()
+def open_entry(name, modified=None, notes=None, confirm_warnings=0):
+    """The AI's draft, to edit and submit in its own form: created now if there is
+    none yet. Submitting it there closes the document (learn.on_submit)."""
+    doc = _lock(name)
+    _same_version(doc, modified)
+    if doc.status == "Submitted":
+        frappe.throw(_("{0} is already approved as {1}.").format(doc.name, doc.reference_name),
+                     title=_("Already approved"))
+    if doc.status in ("Queued", "Reading"):
+        frappe.throw(_("Wait until the AI has finished reading the document."))
+    if doc.status == "Failed":
+        frappe.throw(_("The document could not be read. Read it again, or use Make manual."))
+    if notes is not None:
+        doc.db_set("notes", notes or None, update_modified=False)
+    ref = _reference(doc)
+    if ref and ref.docstatus == 1:
+        frappe.throw(_("{0} is already submitted.").format(ref.name), title=_("Already approved"))
+    if ref:
+        return {"doctype": ref.doctype, "name": ref.name}
+
+    found = guard.duplicate_check(doc)
+    if found["block"]:
+        frappe.throw("<br>".join(frappe.utils.escape_html(b["message"]) for b in found["block"]),
+                     title=_("Already booked"))
+    if found["warn"] and not cint(confirm_warnings):
+        return {"confirm": found["warn"]}
+    if doc.reference_name:
+        doc.db_set({"reference_doctype": None, "reference_name": None})
+    target = draft.create_draft(doc, force=1)
+    return {"doctype": target.doctype, "name": target.name}
+
+
+@frappe.whitelist()
 def make_manual(name, modified=None, notes=None):
     """Hand the booking to the accountant: a linked draft to finish in the
     Journal Entry form. Submitting it closes the document."""

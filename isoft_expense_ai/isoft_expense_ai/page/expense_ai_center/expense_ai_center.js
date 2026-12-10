@@ -54,9 +54,10 @@ function esc(v) { return frappe.utils.escape_html(v == null ? '' : String(v)); }
 // window.flt understands the user's number format ("63 859,64").
 function num(v) { return window.flt(v) || 0; }
 function money(v, cur) { return format_currency(num(v), cur || undefined); }
+function amount(v) { return format_number(num(v), null, 2); }
 function when(v) { return v ? frappe.datetime.comment_when(v) : ''; }
 function fdate(v) { return v ? frappe.datetime.str_to_user(v) : ''; }
-function short_acc(a) { return (a || '').replace(/ - [^-]+$/, ''); }
+function short_acc(a) { return (a || '').replace(/ - [A-Z0-9]{1,8}$/, ''); }
 
 function api(method, args, opts) {
 	opts = opts || {};
@@ -190,6 +191,7 @@ class ExpenseAICenter {
 			if (!this.is_here() || $(e.target).is('input, textarea, select, [contenteditable]') || e.ctrlKey || e.metaKey || e.altKey) return;
 			if ($('.modal.show').length) return;
 			if (e.key === '/') { const $s = this.$top.find('.eai-search input'); if ($s.length) { e.preventDefault(); $s.focus(); } }
+			if (e.key === 'Escape' && this.current && !$('body').hasClass('modal-open')) { e.preventDefault(); this.close_doc(); }
 			if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'j' || e.key === 'k') {
 				if (!this.rows.length) return;
 				e.preventDefault();
@@ -205,6 +207,22 @@ class ExpenseAICenter {
 		$(document).on('page-change', () => this.sync_chrome());
 
 		frappe.realtime.on('expense_ai_update', (d) => this.on_update(d && d.name));
+
+		// Back from the Journal Entry tab: show whether it was submitted there.
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState !== 'visible' || !this.is_here() || !this.boot || !this.$list) return;
+			this.refresh_list();
+			if (this.current && !this.dirty && !this.busy) this.load_doc(this.current, true);
+		});
+	}
+
+	close_doc() {
+		if (this.dirty && !confirm(__('You have unsaved changes on {0}. Leave them?', [this.current]))) return;
+		this.dirty = false;
+		this.current = null;
+		this.doc = null;
+		this.$list && this.$list.find('.eai-row').removeClass('selected');
+		this.render_detail();
 	}
 
 	is_here() { return (frappe.get_route_str() || '').split('/')[0] === ROUTE; }
@@ -253,7 +271,9 @@ class ExpenseAICenter {
 		this.dirty = false;
 		this.view = view;
 		localStorage.setItem('eai_view', view);
-		if (view === 'insights' || view === 'rules') this.current = null;
+		// A new section starts with nothing open: the document opens on a click.
+		this.current = null;
+		this.doc = null;
 		this.render_view();
 	}
 
@@ -303,8 +323,7 @@ class ExpenseAICenter {
 		this.render_counts();
 		this.render_list();
 		this.schedule_poll();
-		if (reset && !this.current && this.rows.length && !this.dirty) this.select(this.rows[0].name);
-		if (!this.rows.length && !this.uploads.length && !this.current) this.render_detail();
+		if (!this.current) this.render_detail();
 	}
 
 	render_counts() {
@@ -518,6 +537,7 @@ class ExpenseAICenter {
 								</div>
 							</div>
 							<div class="eai-head-total">${d.grand_total ? `<b>${esc(money(d.grand_total, cur))}</b><span>${__('Total')}</span>` : ''}</div>
+							<button class="eai-btn sm icon ghost eai-close" title="${__('Close (Esc)')}" aria-label="${__('Close')}"><i class="fa-solid fa-xmark"></i></button>
 						</div>
 					</div>
 					${this.html_alerts(d)}
@@ -564,21 +584,72 @@ class ExpenseAICenter {
 		return out.join('');
 	}
 
+	/** The summary to approve from; the full editor and the extras open on demand. */
 	html_body(d, cur, read_name) {
-		const checks = d.warnings || [];
+		const checks = d.status === 'Submitted' ? [] : (d.warnings || []);
 		const lines = d.lines || [];
 		const can = d.can;
 		const e = d.entry || {};
-		const show_checks = checks.length && d.status !== 'Submitted';
-		const recent = d.recent || [];
+		const has_iva = num(d.iva_total) > 0.004;
+		const accounts = [...new Set(lines.map(l => short_acc(l.account)).filter(Boolean))];
+		const missing_acc = lines.some(l => !l.account);
+		// Open the editor straight away when the entry cannot be made as it is.
+		const open_edit = can.edit && (!d.supplier && !d.paid_with || missing_acc || !lines.length);
+		const posting = e.posting_date || d.posting_date;
+		const notes_n = (d.notes || '').trim() ? 1 : 0;
 		return `
-		${show_checks ? `<div class="eai-section">
-			<div class="eai-section-h"><h3>${__('Checks')}</h3><span class="aside">${checks.length}</span></div>
-			<ul class="eai-checks">${checks.map((w, i) => `<li ${i > 2 ? 'data-more hidden' : ''}><i class="fa-solid fa-circle-exclamation"></i><span>${esc(w)}</span></li>`).join('')}</ul>
-			${checks.length > 3 ? `<button class="eai-toggle-more">${__('Show all {0}', [checks.length])}</button>` : ''}
+		${checks.length ? `<div class="eai-section tight">
+			<ul class="eai-checks">${checks.map((w, i) => `<li ${i > 1 ? 'data-more hidden' : ''}><i class="fa-solid fa-circle-exclamation"></i><span>${esc(w)}</span></li>`).join('')}</ul>
+			${checks.length > 2 ? `<button class="eai-toggle-more">${__('Show all {0} checks', [checks.length])}</button>` : ''}
 		</div>` : ''}
-		<div class="eai-section">
-			<div class="eai-section-h"><h3>${__('Invoice')}</h3>${!can.edit ? `<span class="aside"><i class="fa-solid fa-lock"></i>${__('Read only')}</span>` : ''}</div>
+		<div class="eai-section tight">
+			<div class="eai-sum">
+				<div><span>${__('Net')}</span><b>${esc(money(d.net_total, cur))}</b></div>
+				<div><span>IVA</span><b>${esc(money(d.iva_total, cur))}</b>${has_iva ? `<em class="${d.is_valid_tax_invoice ? 'ok' : 'warn'}">${d.is_valid_tax_invoice ? __('deducted') : __('kept in cost')}</em>` : ''}</div>
+				<div><span>${__('Withholding')}</span><b>${esc(money(d.withholding_total, cur))}</b></div>
+				<div class="total"><span>${__('Total')}</span><b>${esc(money(d.grand_total, cur))}</b></div>
+			</div>
+			<dl class="eai-sum-dl">
+				<dt>${__('Supplier')}</dt><dd>${d.supplier ? esc(d.supplier_label || d.supplier)
+					: `<span class="warn">${d.paid_with ? __('None: paid with {0}', [esc(d.paid_with)]) : __('Not found')}</span>${read_name || d.supplier_nif ? ` <span class="sub">${__('read')}: ${esc(read_name || '')}${d.supplier_nif ? ' · NIF ' + esc(d.supplier_nif) : ''}</span>` : ''}`}</dd>
+				<dt>${__('Accounts')}</dt><dd>${accounts.length ? esc(accounts.join(', ')) : `<span class="warn">${__('To choose')}</span>`}${missing_acc && accounts.length ? ` <span class="warn">· ${__('some lines have none')}</span>` : ''}</dd>
+				<dt>${__('Posting date')}</dt><dd>${posting ? esc(fdate(posting)) : esc(this.boot.posting_date_from === 'Invoice date' ? __('The invoice date') : __('The day it is approved'))}</dd>
+				<dt>${__('Payment')}</dt><dd>${d.paid_with ? esc(d.paid_with) : __('Owed to the supplier')}</dd>
+			</dl>
+		</div>
+		<div class="eai-section tight">
+			<div class="eai-section-h"><h3>${d.reference && d.reference.docstatus === 1 ? __('Booked entry') : d.reference ? __('Draft entry') : __('Entry to be created')}</h3>
+				<span class="aside">${d.reference ? `<a data-newtab href="/app/${frappe.router.slug(d.reference.doctype)}/${encodeURIComponent(d.reference.name)}">${esc(d.reference.name)} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:10px"></i></a>`
+					: esc(e.target || '')}</span></div>
+			${this.html_entry(e, d)}
+		</div>
+		<div class="eai-section tight eai-quick">
+			${can.edit ? `<button class="eai-btn sm ghost eai-edit-toggle" aria-expanded="${open_edit ? 'true' : 'false'}"><i class="fa-solid fa-pen"></i>${__('Edit invoice and lines')}</button>` : ''}
+			<button class="eai-btn sm ghost eai-extra-toggle" aria-expanded="false"><i class="fa-regular fa-note-sticky"></i>${__('Notes and history')}${notes_n ? ' <span class="eai-dot"></span>' : ''}</button>
+		</div>
+		<div class="eai-edit" ${open_edit ? '' : 'hidden'}>
+			${this.html_invoice(d, cur, read_name)}
+			${this.html_lines(d)}
+		</div>
+		<div class="eai-extra" hidden>
+			${this.html_recent(d)}
+			<div class="eai-section">
+				<div class="eai-section-h"><h3>${__('Notes')}</h3><span class="aside eai-notes-state"></span></div>
+				<textarea class="eai-plain eai-notes" rows="2" placeholder="${__('For the team: what you checked, who to ask, why it was booked this way')}">${esc(d.notes || '')}</textarea>
+			</div>
+			${this.html_meta(d)}
+		</div>
+		<div class="eai-section tight">
+			<div class="eai-section-h"><h3>${__('How did the AI do?')}</h3>
+				<span class="aside">${d.feedback_by ? esc(frappe.user.full_name(d.feedback_by)) + ' · ' + esc(when(d.feedback_on)) : ''}</span></div>
+			${this.html_feedback(d)}
+		</div>`;
+	}
+
+	html_invoice(d, cur, read_name) {
+		const can = d.can;
+		return `<div class="eai-section">
+			<div class="eai-section-h"><h3>${__('Invoice')}</h3></div>
 			<div class="eai-grid">
 				<div class="eai-f full" data-f="supplier"><label>${__('Supplier')}</label><div class="c"></div>
 					${read_name || d.supplier_nif ? `<div class="hint ${!d.supplier ? 'warn' : ''}">${__('Read on the invoice')}: ${esc(read_name || '')}${d.supplier_nif ? ' · NIF ' + esc(d.supplier_nif) : ''}</div>` : ''}</div>
@@ -600,37 +671,35 @@ class ExpenseAICenter {
 				<div class="eai-f computed"><label>${__('Withholding')}</label><div class="ro">${esc(money(d.withholding_total, cur))}</div></div>
 				<div class="eai-f" data-f="grand_total"><label>${__('Total')}</label><div class="c"></div></div>
 			</div>
-		</div>
-		<div class="eai-section">
+		</div>`;
+	}
+
+	html_lines(d) {
+		const can = d.can;
+		const lines = d.lines || [];
+		return `<div class="eai-section">
 			<div class="eai-section-h"><h3>${__('Lines and accounts')}</h3>
 				<span class="aside">${can.edit ? `<button class="eai-btn sm ghost eai-add-line"><i class="fa-solid fa-plus"></i>${__('Add line')}</button>` : ''}</span></div>
 			<div class="eai-lines">
 				<div class="eai-lines-head"><span></span><span></span><span>${__('Description, then account')}</span><span class="num">${__('Net')}</span><span class="num">IVA</span></div>
 				<div class="eai-lines-body">${lines.map((l, i) => this.html_line(l, i, can)).join('') || `<div class="eai-empty-note eai-no-lines">${__('No lines were read.')}</div>`}</div>
 			</div>
-		</div>
-		<div class="eai-section">
-			<div class="eai-section-h"><h3>${d.reference && d.reference.docstatus === 1 ? __('Booked entry') : d.reference ? __('Draft entry') : __('Entry to be created')}</h3>
-				<span class="aside">${d.reference ? `<a data-newtab href="/app/${frappe.router.slug(d.reference.doctype)}/${encodeURIComponent(d.reference.name)}">${esc(d.reference.name)} <i class="fa-solid fa-arrow-up-right-from-square" style="font-size:10px"></i></a>`
-					: esc(e.target || '')}</span></div>
-			${this.html_entry(e, d)}
-		</div>
-		${recent.length ? `<div class="eai-section">
+		</div>`;
+	}
+
+	html_recent(d) {
+		const recent = d.recent || [];
+		if (!recent.length) return '';
+		return `<div class="eai-section">
 			<div class="eai-section-h"><h3>${__('This supplier before')}</h3></div>
 			<ul class="eai-recent">${recent.map(r => `<li><span><a data-newtab href="/app/journal-entry/${encodeURIComponent(r.reference_name || '')}">${esc(r.reference_name || r.name)}</a>
 				· ${esc(r.invoice_no || '')} · ${esc(fdate(r.invoice_date))}</span><span class="tnum">${esc(money(r.grand_total, r.currency))}</span>
 				<span class="acc">${esc(r.accounts.map(short_acc).join(', ') || '—')}${r.is_manual ? ' · ' + __('by hand') : ''}</span></li>`).join('')}</ul>
-		</div>` : ''}
-		<div class="eai-section">
-			<div class="eai-section-h"><h3>${__('Notes')}</h3><span class="aside eai-notes-state"></span></div>
-			<textarea class="eai-plain eai-notes" rows="2" placeholder="${__('For the team: what you checked, who to ask, why it was booked this way')}">${esc(d.notes || '')}</textarea>
-		</div>
-		<div class="eai-section">
-			<div class="eai-section-h"><h3>${__('How did the AI do?')}</h3>
-				<span class="aside">${d.feedback_by ? esc(frappe.user.full_name(d.feedback_by)) + ' · ' + esc(when(d.feedback_on)) : __('Your report trains the rules and the prompts')}</span></div>
-			${this.html_feedback(d)}
-		</div>
-		<div class="eai-section">
+		</div>`;
+	}
+
+	html_meta(d) {
+		return `<div class="eai-section">
 			<dl class="eai-meta">
 				<dt>${__('Uploaded')}</dt><dd>${esc(frappe.user.full_name(d.owner))} · ${esc(when(d.creation))}</dd>
 				${d.model ? `<dt>${__('Read by')}</dt><dd>${esc(d.model)} · ${d.ai_calls || 1} ${d.ai_calls === 1 ? __('call') : __('calls')}${d.cost != null ? ` · ≈ US$ ${d.cost.toFixed(3)}` : ''}</dd>` : ''}
@@ -668,16 +737,16 @@ class ExpenseAICenter {
 		const diff = Math.abs(num(e.debit) - num(e.credit)) > 0.009;
 		const rows = (e.rows || []).map(r => `<tr>
 			<td><span class="acc ${r.account ? '' : 'missing'}">${r.account ? esc(short_acc(r.account)) : __('Account to choose')}</span>
-				${r.party ? `<span class="rem">${esc(r.party)}</span>` : r.remark ? `<span class="rem">${esc(r.remark).slice(0, 90)}</span>` : ''}</td>
-			<td class="num">${num(r.debit) ? esc(money(r.debit, cur)) : ''}</td>
-			<td class="num">${num(r.credit) ? esc(money(r.credit, cur)) : ''}</td></tr>`).join('');
+				${r.party ? `<span class="rem">${esc(r.party)}</span>` : r.remark ? `<span class="rem note" title="${esc(r.remark)}">${esc(r.remark).slice(0, 90)}</span>` : ''}</td>
+			<td class="num">${num(r.debit) ? esc(amount(r.debit)) : ''}</td>
+			<td class="num">${num(r.credit) ? esc(amount(r.credit)) : ''}</td></tr>`).join('');
 		return `${e.problem ? `<div class="eai-alert warn" style="margin:0 0 10px"><i class="fa-solid fa-circle-exclamation"></i><div>${esc(e.problem)}</div></div>` : ''}
 			${rows ? `<div class="eai-je-box">
 			<div class="eai-je-meta"><span>${__('Posting date')} <b>${esc(fdate(e.posting_date))}</b></span><span>${__('Reference')} <b>${esc(e.reference || '')}</b></span></div>
-			<table class="eai-je"><thead><tr><th>${__('Account')}</th><th class="num">${__('Debit')}</th><th class="num">${__('Credit')}</th></tr></thead>
+			<table class="eai-je"><thead><tr><th>${__('Account')}</th><th class="num">${__('Debit')} (${esc(cur)})</th><th class="num">${__('Credit')} (${esc(cur)})</th></tr></thead>
 			<tbody>${rows}</tbody>
 			<tfoot><tr><td>${diff ? `<span class="eai-unbalanced"><i class="fa-solid fa-scale-unbalanced"></i> ${__('Not balanced')}</span>` : __('Total')}</td>
-				<td class="num">${esc(money(e.debit, cur))}</td><td class="num">${esc(money(e.credit, cur))}</td></tr></tfoot></table></div>` : ''}`;
+				<td class="num">${esc(amount(e.debit))}</td><td class="num">${esc(amount(e.credit))}</td></tr></tfoot></table></div>` : ''}`;
 	}
 
 	html_feedback(d) {
@@ -712,12 +781,13 @@ class ExpenseAICenter {
 		const can_approve = can.approve && !blocked && !(['Queued', 'Reading', 'Failed'].includes(d.status));
 		return `<div class="eai-actions">
 			<button class="eai-btn approve eai-approve" ${can_approve ? '' : 'disabled'} title="${esc(why)}"><i class="fa-solid fa-check"></i>${__('Approve & submit')}</button>
-			<button class="eai-btn eai-manual" ${can.manual ? '' : 'disabled'} title="${__('Create a linked draft and finish it in the Journal Entry form')}"><i class="fa-solid fa-pen-to-square"></i>${d.status === 'Manual' ? __('Open draft') : __('Make manual')}</button>
+			<button class="eai-btn eai-open-entry" ${can.manual && !blocked ? '' : 'disabled'} title="${d.reference ? esc(d.reference.name) + ': ' : ''}${__('Edit and submit it in the Journal Entry form. Submitting it there closes this document.')}"><i class="fa-solid fa-arrow-up-right-from-square"></i>${__('Open journal entry')}</button>
 			<span class="grow"></span>
 			<span class="eai-dirty-slot">${why && !can_approve ? `<span class="why">${esc(why).slice(0, 60)}</span>` : ''}</span>
 			<div class="eai-menu-wrap">
 				<button class="eai-btn icon eai-more" title="${__('More')}" aria-haspopup="true"><i class="fa-solid fa-ellipsis"></i></button>
 				<div class="eai-menu" role="menu">
+					<button data-act="manual" ${can.manual && !d.reference ? '' : 'disabled'} title="${__('An empty linked entry, to book it by hand')}"><i class="fa-solid fa-pen-to-square"></i>${__('Book by hand (empty entry)')}</button>
 					<button data-act="read_again" ${can.read_again ? '' : 'disabled'}><i class="fa-solid fa-rotate"></i>${__('Read again')}</button>
 					<button data-act="form"><i class="fa-solid fa-table-list"></i>${__('Open full form')}</button>
 					<hr>
@@ -797,7 +867,17 @@ class ExpenseAICenter {
 
 		// actions
 		$d.find('.eai-approve').on('click', () => this.approve());
-		$d.find('.eai-manual').on('click', () => this.make_manual());
+		$d.find('.eai-open-entry').on('click', () => this.open_entry());
+		$d.find('.eai-close').on('click', () => this.close_doc());
+		const toggle = (btn, sel) => $d.find(btn).on('click', (ev) => {
+			const $p = $d.find(sel);
+			const show = $p.prop('hidden');
+			$p.prop('hidden', !show);
+			$(ev.currentTarget).attr('aria-expanded', show ? 'true' : 'false');
+			if (show) $p[0].scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+		});
+		toggle('.eai-edit-toggle', '.eai-edit');
+		toggle('.eai-extra-toggle', '.eai-extra');
 		const $menu = $d.find('.eai-menu');
 		$d.find('.eai-more').on('click', (e) => { e.stopPropagation(); $menu.toggleClass('open'); });
 		$(document).off('click.eaimenu').on('click.eaimenu', () => $menu.removeClass('open'));
@@ -805,6 +885,7 @@ class ExpenseAICenter {
 			$menu.removeClass('open');
 			const act = $(e.currentTarget).attr('data-act');
 			if (act === 'read_again') this.read_again();
+			if (act === 'manual') this.make_manual();
 			if (act === 'delete') this.delete_doc();
 			if (act === 'form') window.open(`/app/expense-document/${encodeURIComponent(d.name)}`, '_blank', 'noopener');
 		});
@@ -952,7 +1033,7 @@ class ExpenseAICenter {
 		}
 	}
 
-	confirm_duplicates(items) {
+	confirm_duplicates(items, go, label) {
 		const dlg = new frappe.ui.Dialog({
 			title: __('Possible duplicate'),
 			fields: [{
@@ -961,8 +1042,8 @@ class ExpenseAICenter {
 				<ul>${items.map(x => `<li>${esc(x.message)}</li>`).join('')}</ul>
 				<p style="color:var(--text-muted)">${__('Approve only if you checked it is a different invoice.')}</p></div>`,
 			}],
-			primary_action_label: __('It is different — approve'),
-			primary_action: () => { dlg.hide(); this.approve(true); },
+			primary_action_label: label || __('It is different — approve'),
+			primary_action: () => { dlg.hide(); go ? go() : this.approve(true); },
 			secondary_action_label: __('Cancel'),
 			secondary_action: () => dlg.hide(),
 		});
@@ -976,6 +1057,38 @@ class ExpenseAICenter {
 		const next = leaves ? (this.rows[i + 1] || this.rows[i - 1]) : null;
 		if (next) { this.current = null; this.doc = null; this.select(next.name); } else this.load_doc(name, true);
 		this.refresh_list();
+	}
+
+	/** The AI's draft in the Journal Entry form (created if needed), to edit and submit there. */
+	async open_entry(confirm_warnings) {
+		const d = this.doc;
+		if (!d || this.busy) return;
+		if (d.reference && d.reference.docstatus === 0) {
+			window.open(`/app/${frappe.router.slug(d.reference.doctype)}/${encodeURIComponent(d.reference.name)}`, '_blank', 'noopener');
+			frappe.show_alert({ message: __('Submitting {0} in its form closes this document.', [d.reference.name]), indicator: 'blue' }, 6);
+			return;
+		}
+		if (this.dirty && !(await this.save())) return;
+		// Open the tab inside the click so pop-up blockers allow it; point it at the entry when ready.
+		const tab = window.open('about:blank', '_blank');
+		this.busy = true;
+		try {
+			const r = await api('open_entry', { name: this.doc.name, modified: this.doc.modified,
+				notes: this.$detail.find('.eai-notes').val(), confirm_warnings: confirm_warnings ? 1 : 0 });
+			if (r && r.confirm) {
+				tab && tab.close();
+				this.busy = false;
+				return this.confirm_duplicates(r.confirm, () => this.open_entry(true), __('It is different — open the entry'));
+			}
+			const url = `/app/${frappe.router.slug(r.doctype)}/${encodeURIComponent(r.name)}`;
+			if (tab) tab.location.href = url; else window.open(url, '_blank');
+			frappe.show_alert({ message: __('{0} is open in a new tab. Submitting it there closes this document.', [r.name]), indicator: 'blue' }, 7);
+			this.load_doc(this.doc.name, true);
+			this.refresh_list();
+		} catch (e) {
+			tab && tab.close();
+			this.reload_if_stale(e);
+		} finally { this.busy = false; }
 	}
 
 	async make_manual() {
