@@ -1,0 +1,138 @@
+{
+ "actions": [],
+ "autoname": "hash",
+ "creation": "2026-12-11 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "purpose",
+  "document",
+  "company",
+  "user",
+  "cb1",
+  "provider",
+  "model",
+  "input_tokens",
+  "output_tokens",
+  "cost",
+  "price_known",
+  "estimated"
+ ],
+ "fields": [
+  {
+   "fieldname": "purpose",
+   "fieldtype": "Select",
+   "label": "Purpose",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "options": "Reading\nSecond reading\nAccount choice\nConnection test\nOther",
+   "read_only": 1
+  },
+  {
+   "fieldname": "document",
+   "fieldtype": "Data",
+   "label": "Expense Document",
+   "in_list_view": 1,
+   "read_only": 1,
+   "description": "Kept as text: the usage stays when the document is deleted.",
+   "search_index": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "User",
+   "options": "User",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "provider",
+   "fieldtype": "Data",
+   "label": "Provider",
+   "read_only": 1
+  },
+  {
+   "fieldname": "model",
+   "fieldtype": "Data",
+   "label": "AI model",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "input_tokens",
+   "fieldtype": "Int",
+   "label": "Input tokens",
+   "read_only": 1
+  },
+  {
+   "fieldname": "output_tokens",
+   "fieldtype": "Int",
+   "label": "Output tokens",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cost",
+   "fieldtype": "Float",
+   "label": "Cost (US$)",
+   "precision": "6",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "price_known",
+   "fieldtype": "Check",
+   "label": "Price known",
+   "read_only": 1,
+   "default": "1",
+   "description": "Off: the model has no price in the app, so the cost shows 0."
+  },
+  {
+   "fieldname": "estimated",
+   "fieldtype": "Check",
+   "label": "Estimated",
+   "read_only": 1,
+   "description": "Rebuilt from the document's totals when the log was added (one row per document)."
+  }
+ ],
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-12-11 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Isoft Expense AI",
+ "name": "Expense AI Usage",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Accounts Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "track_changes": 0,
+ "title_field": "purpose"
+}

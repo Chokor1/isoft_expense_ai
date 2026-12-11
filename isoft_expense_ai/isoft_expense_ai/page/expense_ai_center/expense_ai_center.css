@@ -585,7 +585,9 @@ html[data-theme="dark"] .eai-btn.primary { background: var(--eai-brand-strong); 
 	.eai-top .eai-sub, .eai-top-gap, .eai-search kbd, .eai-refresh { display: none; }
 	.eai-search { order: 10; width: 100%; height: 40px; }
 	.eai-search input, .eai-rate-input { font-size: 16px; } /* iOS zooms into smaller inputs */
-	.eai-top .eai-seg { order: 10; }
+	.eai-top .eai-seg { order: 10; flex-basis: 100%; }
+	.eai-top .eai-seg button { flex: 1; padding: 7px 10px; }
+	.eai-chart.many .eai-bar-col:nth-last-child(even) .eai-bar-x { visibility: hidden; }
 	.eai-root .eai-btn { height: 40px; }
 	.eai-root .eai-btn.icon { width: 40px; }
 	.eai-root .eai-btn.sm { height: 34px; }
@@ -656,3 +658,7 @@ html[data-theme="dark"] .eai-btn.primary { background: var(--eai-brand-strong); 
 	.eai-root *, .eai-sb, .eai-main { transition: none !important; animation: none !important; }
 }
 @keyframes eaiSheet { from { transform: translateY(100%); } to { transform: none; } }
+
+/* AI usage */
+.eai-usage-note { font-size: 12px; line-height: 1.55; color: var(--eai-text-3); margin: 2px 2px 8px; max-width: 920px; }
+.eai-table .warn { color: var(--eai-warn, #b45309); }

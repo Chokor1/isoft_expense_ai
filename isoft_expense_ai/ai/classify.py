@@ -75,7 +75,8 @@ def classify(settings, doc, lines, examples):
     content = [{"type": "text", "text": "Choose the account for each line.\n" + json.dumps(payload, ensure_ascii=False, default=str)}]
     # Choosing among listed accounts from text is easy: the cheaper model is enough.
     settings = frappe._dict(settings, openai_model=settings.openai_classify_model or settings.openai_model)
-    data, meta = call_json(settings, system, content, schema, max_tokens=8000)
+    data, meta = call_json(settings, system, content, schema, max_tokens=8000,
+                           usage={"purpose": "Account choice", "document": doc.name, "company": doc.company})
 
     warnings = []
     answers = {int(a.get("line") or 0): a for a in data.get("lines") or []}

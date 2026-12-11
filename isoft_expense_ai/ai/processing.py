@@ -29,7 +29,7 @@ def process(name):
         if not settings.enabled:
             raise AIError("Expense AI is switched off in Expense AI Settings.")
         part_hint = _part_hint(doc)
-        data, meta, file_hash = extract.extract(settings, doc.file, hint=part_hint)
+        data, meta, file_hash = extract.extract(settings, doc.file, hint=part_hint, usage=_usage(doc, "Reading"))
         doc.file_hash = file_hash
         doc.model = meta["model"]
         doc.ai_calls = 1
@@ -175,6 +175,10 @@ def _split_off(doc, label):
     return child.name
 
 
+def _usage(doc, purpose):
+    return {"purpose": purpose, "document": doc.name, "company": doc.company}
+
+
 def _read_again_if_needed(settings, doc, data, part_hint=None):
     """When a reading does not add up (lines vs net total, net + IVA vs total), the
     file is read once more with what went wrong; the reading with fewer problems
@@ -185,7 +189,8 @@ def _read_again_if_needed(settings, doc, data, part_hint=None):
     hint = ("A first reading of this document did not add up: %s. Read it again carefully: check every amount "
             "digit by digit, that the lines add up to the net total and that net + IVA is the total. If a value "
             "is covered or unclear, return null instead of a guess." % "; ".join(problems))
-    second, meta, _hash = extract.extract(settings, doc.file, hint=(part_hint + "\n\n" + hint) if part_hint else hint)
+    second, meta, _hash = extract.extract(settings, doc.file, hint=(part_hint + "\n\n" + hint) if part_hint else hint,
+                                          usage=_usage(doc, "Second reading"))
     second["multiple_documents"] = data.get("multiple_documents")  # the split was decided on the first reading
     doc.ai_calls += 1
     doc.input_tokens += meta["input_tokens"]

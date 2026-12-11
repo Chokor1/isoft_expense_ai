@@ -126,14 +126,15 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def extract(settings, file_url, data=None, hint=None):
+def extract(settings, file_url, data=None, hint=None, usage=None):
     """Return (data, meta, file_hash). ``data`` overrides reading the file (used by the accuracy test);
-    ``hint`` is added to the request when a first reading did not add up."""
+    ``hint`` is added to the request when a first reading did not add up; ``usage`` is for the cost log."""
     data = data if data is not None else file_bytes(file_url)
     limit = int(settings.max_file_mb or 20) * 1024 * 1024
     if len(data) > limit:
         raise AIError("The file is %.1f MB; the limit is %s MB." % (len(data) / 1048576.0, settings.max_file_mb))
     block = content_block(file_url, data)
     content = [block, {"type": "text", "text": "Read this supplier document." + ("\n\n" + hint if hint else "")}]
-    result, meta = call_json(settings, [{"type": "text", "text": SYSTEM}], content, SCHEMA, max_tokens=16000)
+    result, meta = call_json(settings, [{"type": "text", "text": SYSTEM}], content, SCHEMA, max_tokens=16000,
+                             usage=usage)
     return result, meta, sha256(data)

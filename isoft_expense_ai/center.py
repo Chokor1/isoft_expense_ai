@@ -10,10 +10,10 @@ from collections import Counter
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, flt, now_datetime, nowdate
+from frappe.utils import add_days, cint, flt, getdate, now_datetime, nowdate
 
 from isoft_expense_ai import api
-from isoft_expense_ai.ai import draft, guard, i18n, processing, resolve
+from isoft_expense_ai.ai import draft, guard, i18n, processing, resolve, usage
 from isoft_expense_ai.ai.settings import get_settings
 
 DOCTYPE = "Expense Document"
@@ -28,9 +28,6 @@ VIEWS = {
 }
 FEEDBACK_REASONS = ("Wrong account", "Wrong amount", "Wrong supplier", "Misread number or date",
                     "IVA or withholding", "Missed a duplicate", "Other")
-#: USD per million tokens (input, output), to show what reading costs.
-PRICES = {"gpt-5.6-terra": (2.0, 12.0), "gpt-5.6-luna": (0.2, 1.2), "gpt-5.6-sol": (5.0, 30.0),
-          "claude-opus-5-5": (5.0, 25.0), "claude-sonnet-5-5": (3.0, 15.0), "claude-haiku-5-5": (1.0, 5.0)}
 DUPLICATE_NOTES = ("The same file was already uploaded", "Already uploaded as", "Already booked:",
                    "Possible duplicate:")
 EDITABLE = ("supplier", "invoice_no", "invoice_date", "posting_date", "doc_type", "is_valid_tax_invoice",
@@ -84,16 +81,15 @@ def _drop_untouched_draft(doc):
     return True
 
 
-def _price(model):
-    for key, value in PRICES.items():
-        if (model or "").startswith(key):
-            return value
-    return None
-
-
-def _cost(model, tokens_in, tokens_out):
-    p = _price(model)
-    return round((cint(tokens_in) * p[0] + cint(tokens_out) * p[1]) / 1e6, 4) if p else None
+def _document_cost(doc):
+    """What the AI cost for this document, from the usage log (every reading, also earlier ones)."""
+    row = frappe.db.sql("""select count(*), sum(cost), sum(input_tokens + output_tokens) from `tabExpense AI Usage`
+                           where document = %s""", doc.name)[0]
+    if row[0]:
+        return {"usd": round(flt(row[1]), 4), "calls": cint(row[0]), "tokens": cint(row[2])}
+    c = usage.cost(doc.model, doc.input_tokens, doc.output_tokens)
+    return {"usd": c, "calls": cint(doc.ai_calls), "tokens": cint(doc.input_tokens) + cint(doc.output_tokens)} \
+        if c is not None else None
 
 
 def _warnings(text):
@@ -213,7 +209,7 @@ def get_document(name):
                                                              "account_source", "confidence", "reason")}
                     for l in doc.lines]
     out["company_currency"] = frappe.get_cached_value("Company", doc.company, "default_currency")
-    out["cost"] = _cost(doc.model, doc.input_tokens, doc.output_tokens)
+    out["cost"] = _document_cost(doc)
     out["reference"] = ref
     out["rate"] = _rate_info(doc, ref)
     if ref:
@@ -599,7 +595,8 @@ def get_insights(company, days=90):
     lines_total = sum(cint(d.lines_total) for d in ai_booked)
     lines_kept = sum(cint(d.lines_kept) for d in ai_booked)
     untouched = sum(1 for d in ai_booked if cint(d.lines_total) and d.lines_kept == d.lines_total)
-    costs = [c for c in (_cost(d.model, d.input_tokens, d.output_tokens) for d in docs) if c is not None]
+    spent = frappe.db.sql("""select sum(cost), count(distinct document) from `tabExpense AI Usage`
+                             where company = %s and creation >= %s""", (company, since))[0]
     hours = [(d.approved_on - d.creation).total_seconds() / 3600.0 for d in submitted
              if d.approved_on and d.creation and d.approved_on > d.creation]
     hours.sort()
@@ -651,8 +648,9 @@ def get_insights(company, days=90):
         "lines_kept": lines_kept,
         "untouched": untouched,
         "ai_booked": len(ai_booked),
-        "cost_total": round(sum(costs), 2) if costs else None,
-        "cost_each": round(sum(costs) / len(costs), 3) if costs else None,
+        "cost_total": round(flt(spent[0]), 2) if spent[0] is not None else None,
+        "cost_each": round(flt(spent[0]) / spent[1], 3) if spent[1] else None,
+        "cost_documents": cint(spent[1]),
         "median_hours": round(hours[len(hours) // 2], 1) if hours else None,
         "good": sum(1 for d in docs if d.feedback == "Good"),
         "bad": sum(1 for d in docs if d.feedback == "Bad"),
@@ -663,6 +661,102 @@ def get_insights(company, days=90):
         "weeks": [{"label": "W%02d" % w[1], "asis": weekly[(w, "asis")], "corrected": weekly[(w, "corrected")],
                    "manual": weekly[(w, "manual")], "open": weekly[(w, "open")]} for w in weeks][-13:],
         "reports": [d for d in docs if d.feedback == "Bad"][:30],
+    }
+
+
+# --- AI usage ---------------------------------------------------------------------
+
+@frappe.whitelist()
+def get_usage(company, days=90):
+    """Tokens and cost of every call to the AI service, from the Expense AI Usage log."""
+    frappe.has_permission(DOCTYPE, "read", throw=True)
+    days = cint(days) or 90
+    today = getdate(nowdate())
+    since = add_days(today, -days)
+    rows = frappe.db.sql("""select creation, purpose, document, user, model, input_tokens, output_tokens, cost,
+                                   price_known, estimated
+                            from `tabExpense AI Usage` where company = %s and creation >= %s
+                            order by creation""", (company, since), as_dict=True)
+    total = sum(flt(r.cost) for r in rows)
+    tokens_in = sum(cint(r.input_tokens) for r in rows)
+    tokens_out = sum(cint(r.output_tokens) for r in rows)
+    documents = {r.document for r in rows if r.document}
+
+    # Spend over time: by week, or by month over a year; empty periods included.
+    monthly = days > 120
+    def bucket(d):
+        return d.strftime("%Y-%m") if monthly else "%d-W%02d" % d.isocalendar()[:2]
+    periods, d = [], since
+    while d <= today:
+        key = bucket(d)
+        if key not in periods:
+            periods.append(key)
+        d = add_days(d, 1)
+    spend = {(p, q): 0.0 for p in periods for q in usage.PURPOSES}
+    for r in rows:
+        key = (bucket(r.creation.date()), r.purpose or "Other")
+        if key in spend:
+            spend[key] += flt(r.cost)
+
+    def group(key):
+        out = {}
+        for r in rows:
+            g = out.setdefault(key(r), {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cost": 0.0, "documents": set()})
+            g["calls"] += 1
+            g["input_tokens"] += cint(r.input_tokens)
+            g["output_tokens"] += cint(r.output_tokens)
+            g["cost"] += flt(r.cost)
+            if r.document:
+                g["documents"].add(r.document)
+        return [dict(v, key=k, cost=round(v["cost"], 4), documents=len(v["documents"]))
+                for k, v in sorted(out.items(), key=lambda kv: -kv[1]["cost"])]
+
+    by_document = group(lambda r: r.document or "")
+    top = [g for g in by_document if g["key"]][:10]
+    if top:
+        info = {d.name: d for d in frappe.get_all(DOCTYPE, filters={"name": ("in", [g["key"] for g in top])},
+                                                  fields=["name", "supplier", "supplier_name_read", "invoice_no", "status"])}
+        for g in top:
+            d = info.get(g["key"])
+            g.update(deleted=not d, supplier=d and (d.supplier or d.supplier_name_read), invoice_no=d and d.invoice_no,
+                     status=d and d.status)
+
+    month_start = today.replace(day=1)
+    last_month_start = add_days(month_start, -1).replace(day=1)
+    month = frappe.db.sql("""select sum(case when creation >= %(m)s then cost else 0 end),
+                                    sum(case when creation < %(m)s then cost else 0 end)
+                             from `tabExpense AI Usage` where company = %(c)s and creation >= %(lm)s""",
+                          {"m": month_start, "lm": last_month_start, "c": company})[0]
+    first = frappe.db.sql("""select min(creation) from `tabExpense AI Usage`
+                             where company = %s and ifnull(estimated, 0) = 0""", company)[0][0]
+    currency = frappe.get_cached_value("Company", company, "default_currency")
+    rate = None
+    if currency and currency != "USD":
+        rate = frappe.db.sql("""select exchange_rate from `tabCurrency Exchange` where from_currency = 'USD'
+                                and to_currency = %s order by date desc limit 1""", currency)
+        rate = flt(rate[0][0]) if rate else None
+
+    return {
+        "days": days,
+        "monthly": monthly,
+        "total": round(total, 4),
+        "calls": len(rows),
+        "input_tokens": tokens_in,
+        "output_tokens": tokens_out,
+        "documents": len(documents),
+        "per_document": round(sum(flt(r.cost) for r in rows if r.document) / len(documents), 4) if documents else None,
+        "this_month": round(flt(month[0]), 4),
+        "last_month": round(flt(month[1]), 4),
+        "currency": currency,
+        "rate": rate,
+        "periods": [dict({q: round(spend[(p, q)], 4) for q in usage.PURPOSES}, key=p) for p in periods],
+        "by_purpose": group(lambda r: r.purpose or "Other"),
+        "by_model": [dict(g, price=usage.price(g["key"])) for g in group(lambda r: r.model or "")],
+        "by_user": group(lambda r: r.user or ""),
+        "top_documents": top,
+        "unpriced": sum(1 for r in rows if not r.price_known),
+        "estimated": sum(1 for r in rows if r.estimated),
+        "log_since": str(first.date()) if first else None,
     }
 
 

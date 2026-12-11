@@ -17,6 +17,7 @@ import re
 
 import frappe
 
+from isoft_expense_ai.ai import usage as usage_log
 from isoft_expense_ai.ai.settings import get_api_key
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -46,19 +47,22 @@ def _client():
     return anthropic, anthropic.Anthropic(api_key=_key("anthropic"), timeout=180, max_retries=2)
 
 
-def call_json(settings, system_blocks, content, schema, max_tokens=8000):
+def call_json(settings, system_blocks, content, schema, max_tokens=8000, usage=None):
     """Send one user turn and return (data, meta).
 
     ``content`` is a list of content blocks (document / image / text).
     ``schema`` is the JSON schema the reply must follow. ``meta`` carries the
     model that answered and the token usage, for the cost columns.
+    ``usage`` (purpose, document, company) goes to the Expense AI Usage log,
+    which records every answered call, also when the answer is then refused.
     """
+    log = dict(usage or {}, provider=settings.provider)
     if settings.provider == "openai":
-        return _call_openai(settings, system_blocks, content, schema, max_tokens)
-    return _call_anthropic(settings, system_blocks, content, schema, max_tokens)
+        return _call_openai(settings, system_blocks, content, schema, max_tokens, log)
+    return _call_anthropic(settings, system_blocks, content, schema, max_tokens, log)
 
 
-def _call_anthropic(settings, system_blocks, content, schema, max_tokens):
+def _call_anthropic(settings, system_blocks, content, schema, max_tokens, log):
     anthropic, client = _client()
     model = settings.model or "claude-opus-5-5"
 
@@ -126,15 +130,6 @@ def _call_anthropic(settings, system_blocks, content, schema, max_tokens):
             raise AIError("The AI service returned an error: %s" % _short(e))
     if response is None:
         raise AIError("The AI service rejected the request.")
-
-    stop = response.get("stop_reason")
-    if stop == "refusal":
-        raise AIError("The AI declined to read this document. Enter it by hand.")
-    if stop == "max_tokens":
-        raise AIError("The document was too long for one reading. Split the PDF or enter it by hand.")
-
-    text = "".join(b.get("text", "") for b in response.get("content", []) if b.get("type") == "text")
-    data = _parse_json(text)
     usage = response.get("usage") or {}
     meta = {
         "model": response.get("model") or model,
@@ -143,7 +138,16 @@ def _call_anthropic(settings, system_blocks, content, schema, max_tokens):
         + int(usage.get("cache_creation_input_tokens") or 0),
         "output_tokens": int(usage.get("output_tokens") or 0),
     }
-    return data, meta
+    usage_log.record(meta, **log)
+
+    stop = response.get("stop_reason")
+    if stop == "refusal":
+        raise AIError("The AI declined to read this document. Enter it by hand.")
+    if stop == "max_tokens":
+        raise AIError("The document was too long for one reading. Split the PDF or enter it by hand.")
+
+    text = "".join(b.get("text", "") for b in response.get("content", []) if b.get("type") == "text")
+    return _parse_json(text), meta
 
 
 # --------------------------------------------------------------------------
@@ -172,7 +176,7 @@ def _openai_content(content):
     return out
 
 
-def _call_openai(settings, system_blocks, content, schema, max_tokens):
+def _call_openai(settings, system_blocks, content, schema, max_tokens, log):
     try:
         import openai
     except ImportError:
@@ -241,6 +245,13 @@ def _call_openai(settings, system_blocks, content, schema, max_tokens):
             raise AIError("OpenAI returned an error: %s" % _short(e))
     if response is None:
         raise AIError("OpenAI rejected the request.")
+    usage = response.get("usage") or {}
+    meta = {
+        "model": response.get("model") or model,
+        "input_tokens": int(usage.get("input_tokens") or 0),
+        "output_tokens": int(usage.get("output_tokens") or 0),
+    }
+    usage_log.record(meta, **log)
 
     if response.get("status") == "incomplete":
         reason = (response.get("incomplete_details") or {}).get("reason")
@@ -259,14 +270,7 @@ def _call_openai(settings, system_blocks, content, schema, max_tokens):
                 raise AIError("The AI declined to read this document. Enter it by hand.")
             if part.get("type") == "output_text":
                 text += part.get("text") or ""
-    data = _parse_json(text)
-    usage = response.get("usage") or {}
-    meta = {
-        "model": response.get("model") or model,
-        "input_tokens": int(usage.get("input_tokens") or 0),
-        "output_tokens": int(usage.get("output_tokens") or 0),
-    }
-    return data, meta
+    return _parse_json(text), meta
 
 
 def _parse_json(text):

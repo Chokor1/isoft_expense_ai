@@ -58,6 +58,20 @@ function esc(v) { return frappe.utils.escape_html(v == null ? '' : String(v)); }
 function num(v) { return window.flt(v) || 0; }
 function money(v, cur) { return format_currency(num(v), cur || undefined); }
 function amount(v) { return format_number(num(v), null, 2); }
+/** US$ with as many decimals as small amounts need. */
+function usd(v) {
+	v = num(v);
+	if (!v) return 'US$ 0';
+	const d = v >= 100 ? 0 : v >= 1 ? 2 : v >= 0.01 ? 3 : 4;
+	return 'US$ ' + format_number(v, null, d);
+}
+/** 945320 -> 945 k, 1250000 -> 1,3 M */
+function tokens(n) {
+	n = num(n);
+	if (n >= 1e6) return format_number(n / 1e6, null, 1) + ' M';
+	if (n >= 1e4) return format_number(Math.round(n / 1e3), null, 0) + ' k';
+	return format_number(n, null, 0);
+}
 function when(v) { return v ? frappe.datetime.comment_when(v) : ''; }
 function fdate(v) { return v ? frappe.datetime.str_to_user(v) : ''; }
 function short_acc(a) { return (a || '').replace(/ - [A-Z0-9]{1,8}$/, ''); }
@@ -200,6 +214,10 @@ class ExpenseAICenter {
 					<button class="eai-nav-link" data-view="insights" data-title="${__('Insights')}">
 						<span class="eai-nav-icon"><i class="fa-solid fa-chart-column eai-i-teal"></i></span>
 						<span class="eai-nav-label">${__('Insights')}</span>
+					</button>
+					<button class="eai-nav-link" data-view="usage" data-title="${__('AI usage')}">
+						<span class="eai-nav-icon"><i class="fa-solid fa-coins eai-i-warn"></i></span>
+						<span class="eai-nav-label">${__('AI usage')}</span>
 					</button>
 					<button class="eai-nav-link" data-view="rules" data-title="${__('Account rules')}">
 						<span class="eai-nav-icon"><i class="fa-solid fa-list-check eai-i-brand"></i></span>
@@ -526,6 +544,7 @@ class ExpenseAICenter {
 		this.$root.find(`.eai-nav-link[data-view="${this.view}"]`).addClass('active');
 		if (this.view === 'insights') return this.render_insights();
 		if (this.view === 'rules') return this.render_rules();
+		if (this.view === 'usage') return this.render_usage();
 		const v = VIEWS.find(x => x.key === this.view) || VIEWS[0];
 		this.$top.html(`
 			${this.html_menu_button()}<h1>${esc(v.title)}</h1><span class="eai-sub eai-view-sub">${esc(v.sub)}</span>
@@ -649,7 +668,7 @@ class ExpenseAICenter {
 	async upload_files(files, from_camera) {
 		files = Array.from(files || []);
 		if (!files.length) return;
-		if (this.view === 'insights' || this.view === 'rules') { this.view = 'inbox'; this.render_view(); }
+		if (['insights', 'rules', 'usage'].includes(this.view)) { this.view = 'inbox'; this.render_view(); }
 		const max = (this.boot && this.boot.max_file_mb || 20) * 1024 * 1024;
 		const rejected = [];
 		for (let file of files) {
@@ -1334,7 +1353,7 @@ class ExpenseAICenter {
 				${kpi(__('Accounts right first time'), s.accuracy == null ? '—' : s.accuracy + '%', s.lines_total ? __('{0} of {1} lines kept the suggested account', [s.lines_kept, s.lines_total]) : __('No approved documents yet'))}
 				${kpi(__('Approved without changes'), s.ai_booked ? pct(s.untouched, s.ai_booked) + '%' : '—', __('{0} of {1} approved; {2} booked by hand', [s.untouched, s.ai_booked, s.manual]))}
 				${kpi(__('Upload to booking'), hours, __('Median, {0} documents', [s.submitted]))}
-				${kpi(__('Reading cost'), s.cost_total == null ? '—' : 'US$ ' + s.cost_total.toFixed(2), s.cost_each == null ? '' : __('≈ US$ {0} a document · {1} documents', [s.cost_each.toFixed(3), s.documents]))}
+				${kpi(__('Reading cost'), s.cost_total == null ? '—' : usd(s.cost_total), s.cost_each == null ? '' : __('≈ US$ {0} a document · {1} documents', [format_number(s.cost_each, null, 3), s.cost_documents]))}
 			</div>
 			<div class="eai-two">
 				<div class="eai-card"><div class="eai-card-h"><h3>${__('Documents per week')}</h3>
@@ -1378,20 +1397,24 @@ class ExpenseAICenter {
 
 	html_weeks(weeks) {
 		if (!weeks.length) return `<div class="eai-empty-note">${__('No documents in this period.')}</div>`;
-		const S = this.series();
+		return this.html_bars(weeks, this.series(), { label: w => w.label, fmt: n => n, axis: n => n, step: m => Math.max(1, Math.ceil(m / 3)) });
+	}
+
+	/** Stacked bars: one column per row, one colour per series. */
+	html_bars(rows, S, o) {
 		const tot = (w) => S.reduce((a, s) => a + (w[s.key] || 0), 0);
-		const max = Math.max(1, ...weeks.map(tot));
-		const step = Math.max(1, Math.ceil(max / 3));
+		const max = Math.max(...rows.map(tot), 0);
+		const step = o.step(max);
 		const top = step * 3;
-		const sums = Object.fromEntries(S.map(s => [s.key, weeks.reduce((a, w) => a + (w[s.key] || 0), 0)]));
-		return `<div class="eai-legend">${S.map(s => `<span><i style="background:${s.color}"></i>${esc(s.label)} <b>${sums[s.key]}</b></span>`).join('')}</div>
-			<div class="eai-chart">
-				<div class="eai-chart-grid">${[3, 2, 1, 0].map(k => `<div><span>${k * step}</span></div>`).join('')}</div>
-				${weeks.map(w => `<div class="eai-bar-col" tabindex="0" aria-label="${esc(w.label)}: ${tot(w)}">
-					<div class="eai-bar-stack">${S.filter(s => w[s.key]).map(s => `<i style="background:${s.color};height:${(w[s.key] / top) * 100}%"></i>`).join('')}</div>
-					<div class="eai-bar-x">${esc(w.label)}</div>
-					<div class="eai-tip"><div style="font-weight:600;margin-bottom:4px">${esc(w.label)} · ${tot(w)}</div>
-						${S.map(s => `<div><i style="background:${s.color}"></i>${esc(s.label)}<b>${w[s.key] || 0}</b></div>`).join('')}</div>
+		const sums = Object.fromEntries(S.map(s => [s.key, rows.reduce((a, w) => a + (w[s.key] || 0), 0)]));
+		return `<div class="eai-legend">${S.map(s => `<span><i style="background:${s.color}"></i>${esc(s.label)} <b>${o.fmt(sums[s.key])}</b></span>`).join('')}</div>
+			<div class="eai-chart ${rows.length > 8 ? 'many' : ''}">
+				<div class="eai-chart-grid">${[3, 2, 1, 0].map(k => `<div><span>${o.axis(k * step)}</span></div>`).join('')}</div>
+				${rows.map(w => `<div class="eai-bar-col" tabindex="0" aria-label="${esc(o.label(w))}: ${o.fmt(tot(w))}">
+					<div class="eai-bar-stack">${S.filter(s => w[s.key]).map(s => `<i style="background:${s.color};height:${top ? (w[s.key] / top) * 100 : 0}%"></i>`).join('')}</div>
+					<div class="eai-bar-x">${esc(o.label(w))}</div>
+					<div class="eai-tip"><div style="font-weight:600;margin-bottom:4px">${esc(o.label(w))} · ${o.fmt(tot(w))}</div>
+						${S.map(s => `<div><i style="background:${s.color}"></i>${esc(s.label)}<b>${o.fmt(w[s.key] || 0)}</b></div>`).join('')}</div>
 				</div>`).join('')}
 			</div>`;
 	}
@@ -1433,6 +1456,138 @@ class ExpenseAICenter {
 		if (!rows.length) return `<div class="eai-empty-note" style="padding:0 16px 16px">${__('No supplier needed corrections.')}</div>`;
 		return `<table class="eai-table"><tbody>${rows.map(([sup, n]) => `<tr><td>${esc(sup)}</td>
 			<td class="num">${__('{0} corrected', [n])}</td><td style="width:1%"><button class="eai-btn sm" data-rule-for="${esc(sup)}">${__('Add rule')}</button></td></tr>`).join('')}</tbody></table>`;
+	}
+
+	// ---------------------------------------------------------------- AI usage
+	async render_usage() {
+		this.$top.html(`${this.html_menu_button()}<h1>${__('AI usage')}</h1><span class="eai-sub">${__('Tokens used and what the AI costs')}</span>
+			<span class="eai-top-gap"></span>
+			<div class="eai-seg">${[30, 90, 365].map(n => `<button data-days="${n}" class="${n === this.insight_days ? 'on' : ''}">${n === 365 ? __('1 year') : __('{0} days', [n])}</button>`).join('')}</div>
+			${this.html_add_buttons()}`);
+		this.$top.find('[data-days]').on('click', (e) => { this.insight_days = +$(e.currentTarget).attr('data-days'); this.render_usage(); });
+		this.$body.html(`<div class="eai-page-scroll"><div class="eai-page-inner"><div class="eai-card"><div class="eai-card-b">
+			<div class="eai-skel" style="height:70px"></div></div></div></div></div>`);
+		let u;
+		try { u = await api('get_usage', { company: this.company, days: this.insight_days }); } catch (e) { return; }
+		if (this.view !== 'usage') return;
+		const kpi = (label, value, sub) => `<div class="eai-kpi"><div class="l">${label}</div><div class="v">${value}</div><div class="s">${sub}</div></div>`;
+		const local = (v) => u.rate ? __('≈ {0}', [money(v * u.rate, u.currency)]) : '';
+		const purposes = this.usage_series().filter(s => u.periods.some(p => p[s.key]) || u.by_purpose.some(g => g.key === s.key));
+		const html = `
+			<div class="eai-card eai-kpis">
+				${kpi(__('Spent'), usd(u.total), local(u.total) || __('{0} AI calls', [u.calls]))}
+				${kpi(__('This month'), usd(u.this_month), __('Last month: {0}', [usd(u.last_month)]))}
+				${kpi(__('Per document'), u.per_document == null ? '—' : usd(u.per_document), __('{0} documents read', [u.documents]))}
+				${kpi(__('Tokens'), tokens(u.input_tokens + u.output_tokens), __('{0} in · {1} out', [tokens(u.input_tokens), tokens(u.output_tokens)]))}
+			</div>
+			<div class="eai-two">
+				<div class="eai-card"><div class="eai-card-h"><h3>${u.monthly ? __('Spend per month') : __('Spend per week')}</h3>
+					<span class="aside"><div class="eai-seg"><button class="on" data-chart="bars">${__('Chart')}</button><button data-chart="table">${__('Table')}</button></div></span></div>
+					<div class="eai-card-b eai-spend">${this.html_spend(u, purposes)}</div></div>
+				<div class="eai-card"><div class="eai-card-h"><h3>${__('What the money goes on')}</h3></div>
+					<div class="eai-card-b" style="padding:10px 0 0">${this.html_usage_purpose(u)}</div></div>
+			</div>
+			<div class="eai-two">
+				<div class="eai-card"><div class="eai-card-h"><h3>${__('By AI model')}</h3><span class="aside">${__('Price per million tokens: in / out')}</span></div>
+					<div class="eai-card-b" style="padding:10px 0 0">${this.html_usage_models(u)}</div></div>
+				<div class="eai-card"><div class="eai-card-h"><h3>${__('By person')}</h3><span class="aside">${__('Who uploaded or read again')}</span></div>
+					<div class="eai-card-b" style="padding:10px 0 0">${this.html_usage_people(u)}</div></div>
+			</div>
+			<div class="eai-card"><div class="eai-card-h"><h3>${__('Most expensive documents')}</h3><span class="aside">${__('Every reading counts, also readings done again')}</span></div>
+				<div class="eai-card-b" style="padding:10px 0 0">${this.html_usage_documents(u)}</div></div>
+			<p class="eai-usage-note">${this.usage_note(u)}</p>`;
+		this.$body.find('.eai-page-inner').html(html);
+		const $w = this.$body.find('.eai-spend');
+		this.$body.find('[data-chart]').on('click', (e) => {
+			const mode = $(e.currentTarget).attr('data-chart');
+			this.$body.find('[data-chart]').removeClass('on'); $(e.currentTarget).addClass('on');
+			$w.html(mode === 'table' ? this.html_spend_table(u, purposes) : this.html_spend(u, purposes));
+		});
+		this.$body.find('[data-open]').on('click', (e) => {
+			e.preventDefault();
+			const st = $(e.currentTarget).attr('data-status');
+			this.view = st === 'Submitted' ? 'approved' : st === 'Manual' ? 'manual'
+				: ['Ready', 'Draft Created'].includes(st) ? 'ready' : ['Needs Review', 'Failed', 'Duplicate'].includes(st) ? 'attention' : 'inbox';
+			localStorage.setItem('eai_view', this.view);
+			this.current = $(e.currentTarget).attr('data-open'); this.doc = null;
+			this.render_view();
+		});
+	}
+
+	usage_series() {
+		return [
+			{ key: 'Reading', label: __('Reading', null, 'Expense AI'), color: 'var(--eai-s1)' },
+			{ key: 'Second reading', label: __('Second reading'), color: 'var(--eai-s2)' },
+			{ key: 'Account choice', label: __('Account choice'), color: 'var(--eai-s3)' },
+			{ key: 'Connection test', label: __('Connection test'), color: 'var(--eai-s4)' },
+			{ key: 'Other', label: __('Other', null, 'Expense AI'), color: 'var(--eai-text-3)' },
+		];
+	}
+
+	period_label(key, monthly) {
+		if (!monthly) return 'W' + key.split('-W')[1];
+		const [y, m] = key.split('-').map(Number);
+		return new Date(y, m - 1, 1).toLocaleDateString(frappe.boot.lang || undefined, { month: 'short' });
+	}
+
+	html_spend(u, S) {
+		if (!u.calls) return `<div class="eai-empty-note">${__('No AI calls in this period.')}</div>`;
+		const nice = (m) => { const raw = (m || 0.01) / 3, p = Math.pow(10, Math.floor(Math.log10(raw))); return [1, 2, 2.5, 5, 10].map(k => k * p).find(k => k >= raw); };
+		return this.html_bars(u.periods, S, { label: p => this.period_label(p.key, u.monthly), fmt: usd, axis: v => (v ? '$' + format_number(v, null, v >= 1 ? 0 : v >= 0.1 ? 2 : 3) : '0'), step: nice });
+	}
+
+	html_spend_table(u, S) {
+		const tot = (p) => S.reduce((a, s) => a + (p[s.key] || 0), 0);
+		return `<table class="eai-table"><thead><tr><th>${u.monthly ? __('Month') : __('Week')}</th>${S.map(s => `<th class="num">${esc(s.label)}</th>`).join('')}<th class="num">${__('Total')}</th></tr></thead>
+			<tbody>${u.periods.map(p => `<tr><td>${esc(this.period_label(p.key, u.monthly))}</td>${S.map(s => `<td class="num">${usd(p[s.key] || 0)}</td>`).join('')}
+				<td class="num"><b>${usd(tot(p))}</b></td></tr>`).join('')}</tbody></table>`;
+	}
+
+	html_usage_purpose(u) {
+		if (!u.by_purpose.length) return `<div class="eai-empty-note" style="padding:0 16px 16px">${__('No AI calls in this period.')}</div>`;
+		const label = Object.fromEntries(this.usage_series().map(s => [s.key, s.label]));
+		return `<table class="eai-table"><thead><tr><th>${__('Purpose', null, 'Expense AI')}</th><th class="num">${__('Calls')}</th><th class="num">${__('Tokens')}</th>
+			<th class="num">${__('Cost')}</th><th class="num">${__('Share', null, 'Expense AI')}</th></tr></thead><tbody>
+			${u.by_purpose.map(g => `<tr><td>${esc(label[g.key] || g.key)}</td><td class="num">${g.calls}</td>
+				<td class="num">${tokens(g.input_tokens + g.output_tokens)}</td><td class="num">${usd(g.cost)}</td>
+				<td class="num">${u.total ? Math.round(100 * g.cost / u.total) + '%' : '—'}</td></tr>`).join('')}</tbody></table>`;
+	}
+
+	html_usage_models(u) {
+		if (!u.by_model.length) return `<div class="eai-empty-note" style="padding:0 16px 16px">${__('No AI calls in this period.')}</div>`;
+		return `<table class="eai-table"><thead><tr><th>${__('AI model')}</th><th class="num">${__('Calls')}</th><th class="num">${__('Input tokens')}</th>
+			<th class="num">${__('Output tokens')}</th><th class="num">${__('Price')}</th><th class="num">${__('Cost')}</th></tr></thead><tbody>
+			${u.by_model.map(g => `<tr><td>${esc(g.key || '—')}</td><td class="num">${g.calls}</td><td class="num">${tokens(g.input_tokens)}</td>
+				<td class="num">${tokens(g.output_tokens)}</td>
+				<td class="num" style="white-space:nowrap">${g.price ? `$${g.price[0]} / $${g.price[1]}` : `<span class="warn">${__('Not known')}</span>`}</td>
+				<td class="num">${usd(g.cost)}</td></tr>`).join('')}</tbody></table>`;
+	}
+
+	html_usage_people(u) {
+		if (!u.by_user.length) return `<div class="eai-empty-note" style="padding:0 16px 16px">${__('No AI calls in this period.')}</div>`;
+		return `<table class="eai-table"><thead><tr><th>${__('Person')}</th><th class="num">${__('Documents')}</th><th class="num">${__('Calls')}</th>
+			<th class="num">${__('Cost')}</th></tr></thead><tbody>
+			${u.by_user.map(g => `<tr><td>${esc(g.key ? ((frappe.user_info(g.key) || {}).fullname || g.key) : '—')}</td><td class="num">${g.documents}</td>
+				<td class="num">${g.calls}</td><td class="num">${usd(g.cost)}</td></tr>`).join('')}</tbody></table>`;
+	}
+
+	html_usage_documents(u) {
+		if (!u.top_documents.length) return `<div class="eai-empty-note" style="padding:0 16px 16px">${__('No documents read in this period.')}</div>`;
+		return `<table class="eai-table"><thead><tr><th>${__('Document')}</th><th>${__('Supplier')}</th><th class="num">${__('Calls')}</th>
+			<th class="num">${__('Tokens')}</th><th class="num">${__('Cost')}</th></tr></thead><tbody>
+			${u.top_documents.map(g => `<tr><td>${g.deleted ? `${esc(g.key)} <span class="eai-empty-note" style="padding:0;display:inline">· ${__('deleted')}</span>`
+					: `<a href="#" data-open="${esc(g.key)}" data-status="${esc(g.status || '')}">${esc(g.key)}</a>`}</td>
+				<td>${esc(g.supplier || '—')}${g.invoice_no ? `<div class="eai-empty-note" style="padding:0">${esc(g.invoice_no)}</div>` : ''}</td>
+				<td class="num">${g.calls}</td><td class="num">${tokens(g.input_tokens + g.output_tokens)}</td><td class="num">${usd(g.cost)}</td></tr>`).join('')}
+			</tbody></table>`;
+	}
+
+	usage_note(u) {
+		const parts = [__('Costs are worked out from the tokens each call used and the price per million tokens shown above; the OpenAI bill is the final figure.')];
+		if (u.rate) parts.push(__('Converted at {0} {1} per US$ (latest Currency Exchange).', [format_number(u.rate, null, 2), u.currency]));
+		if (u.estimated) parts.push(__('{0} documents read before the log started are estimated from their totals; documents deleted before then are not counted.', [u.estimated]));
+		if (u.unpriced) parts.push(__('{0} calls used a model with no price in the app and are counted as 0.', [u.unpriced]));
+		return parts.map(esc).join(' ');
 	}
 
 	// ---------------------------------------------------------------- rules

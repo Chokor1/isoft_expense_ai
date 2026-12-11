@@ -87,6 +87,7 @@ def test_connection():
         s, [{"type": "text", "text": "You answer health checks."}],
         [{"type": "text", "text": "Return ok = true."}],
         {"type": "object", "additionalProperties": False, "required": ["ok"], "properties": {"ok": {"type": "boolean"}}},
-        max_tokens=2000)
+        max_tokens=2000, usage={"purpose": "Connection test",
+                                         "company": s.company or frappe.defaults.get_user_default("Company")})
     return {"ok": bool(data.get("ok")), "model": meta["model"],
             "input_tokens": meta["input_tokens"], "output_tokens": meta["output_tokens"]}
