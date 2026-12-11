@@ -1,0 +1,22 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "broken-image",
+        "value": "*",
+        "files": [
+          "isoft_expense_ai/isoft_expense_ai/doctype/expense_document/expense_document.js"
+        ],
+        "createdAt": "2026-12-08T13:12:26.050Z",
+        "reason": "Claude: src is set via jQuery .attr('src', url) immediately after creation for the invoice preview"
+      },
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-10T11:38:41.525Z"
+      }
+    ]
+  }
+}
