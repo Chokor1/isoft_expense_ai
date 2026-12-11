@@ -4,6 +4,10 @@
 
 body.eai-page { --eai-sb: 224px; }
 body.eai-page.eai-sb-collapsed { --eai-sb: 62px; }
+/* The ISOFT desk sidebar (isoft_desk) is hidden here: this page has its own menu.
+   Done by the page itself so it works on every site, whatever isoft_desk version. */
+body.isd-on.eai-page { --isd-side-w: 0px; }
+body.eai-page .isd-sidebar, body.eai-page .isd-backdrop, body.eai-page .isd-drawer-btn { display: none !important; }
 
 body.eai-page {
 	--eai-page: #f1f5f9;
