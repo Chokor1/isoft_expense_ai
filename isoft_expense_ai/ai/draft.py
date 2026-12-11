@@ -233,8 +233,7 @@ def _journal_entry(doc, settings, insert=True):
         from erpnext.accounts.party import get_party_account
         payable = get_party_account("Supplier", doc.supplier, doc.company)
         if not payable:
-            frappe.throw(_("Supplier {0} has no payable account for {1}. Set it on the supplier (Accounting) "
-                           "or set 'Paid with'.").format(doc.supplier, doc.company))
+            frappe.throw(_("Supplier {0} has no payable account for {1}. Set it on the supplier (Accounting) or set 'Paid with'.").format(doc.supplier, doc.company))
         je.append("accounts", {"account": payable,
                                "party_type": "Supplier", "party": doc.supplier,
                                "credit_in_account_currency": flt(total, 2)})

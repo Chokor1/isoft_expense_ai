@@ -13,7 +13,7 @@ from frappe import _
 from frappe.utils import add_days, cint, flt, now_datetime, nowdate
 
 from isoft_expense_ai import api
-from isoft_expense_ai.ai import draft, guard, processing, resolve
+from isoft_expense_ai.ai import draft, guard, i18n, processing, resolve
 from isoft_expense_ai.ai.settings import get_settings
 
 DOCTYPE = "Expense Document"
@@ -53,8 +53,7 @@ def _lock(name):
 
 def _same_version(doc, modified):
     if modified and str(doc.modified) != str(modified):
-        frappe.throw(_("{0} was changed since you opened it (by someone else, or the AI finished reading). "
-                       "It has been reloaded: check it and try again.").format(doc.name),
+        frappe.throw(_("{0} was changed since you opened it (by someone else, or the AI finished reading). It has been reloaded: check it and try again.").format(doc.name),
                      title=_("Changed meanwhile"), exc=frappe.TimestampMismatchError)
 
 
@@ -206,6 +205,9 @@ def get_document(name):
     out["supplier_label"] = frappe.db.get_value("Supplier", doc.supplier, "supplier_name") if doc.supplier else None
     # Duplicate notes saved at reading time are replaced by the live check below.
     out["warnings"] = [w for w in _warnings(doc.warnings) if not w.startswith(DUPLICATE_NOTES)]
+    # Stored in English; shown in the reader's language (same order as "warnings").
+    out["warnings_text"] = i18n.translate_list(out["warnings"])
+    out["error_text"] = i18n.translate(doc.error)
     out["kind"] = "pdf" if (doc.file or "").lower().endswith(".pdf") else "image"
     out["lines"] = [{f: l.get(f) for f in LINE_EDITABLE + ("name", "idx", "qty", "iva_rate", "suggested_account",
                                                              "account_source", "confidence", "reason")}
@@ -299,8 +301,7 @@ def save_review(name, values, modified=None):
         if doc.status == "Submitted":
             frappe.throw(_("{0} is already booked; only the notes can change.").format(doc.name))
         if not _drop_untouched_draft(doc):
-            frappe.throw(_("The draft {0} was edited in its own form, so it is kept as it is. "
-                           "Finish it there, or delete that draft first.").format(doc.reference_name))
+            frappe.throw(_("The draft {0} was edited in its own form, so it is kept as it is. Finish it there, or delete that draft first.").format(doc.reference_name))
         doc.reload()
     for key in EDITABLE + ("notes",):
         if key in values:
